@@ -35,6 +35,44 @@ public static class CoreSettingsUi
         }
     }
 
+    private static readonly (NotifyStyle Style, string Label)[] NotifyStyles =
+    {
+        (NotifyStyle.Notification, "右下角通知"),
+        (NotifyStyle.Compact, "右下角通知（縮成一行）"),
+        (NotifyStyle.Chat, "聊天欄"),
+        (NotifyStyle.LogOnly, "不顯示，只記在插件訊息")
+    };
+
+    /// <summary>一般通知（功能完成、結果）怎麼顯示。</summary>
+    public static void NotifyDisplay(CoreServices core)
+    {
+        var current = Array.Find(NotifyStyles, s => s.Style == core.Config.NotifyStyle).Label ?? "右下角通知";
+
+        ImGui.SetNextItemWidth(200);
+        if (ImGui.BeginCombo("一般通知的顯示方式", current))
+        {
+            foreach (var (style, label) in NotifyStyles)
+            {
+                if (!ImGui.Selectable(label, style == core.Config.NotifyStyle)) continue;
+
+                core.Config.NotifyStyle = style;
+                Plugin.Instance.Save();
+            }
+
+            ImGui.EndCombo();
+        }
+
+        ImGui.SameLine();
+        if (ImGui.SmallButton("試試看")) Notify.Info("通知", "這是一般通知的樣子。");
+
+        ImGui.TextDisabled("只影響功能完成、結果這類一般通知；出錯和要你處理的事一律用右下角通知，免得漏看。\n" +
+                           "右下角通知的位置可以在 Dalamud 設定裡改（/xlsettings 的通知位置）。");
+
+        var plugin = Plugin.Instance;
+        if (core.Config.NotifyStyle == global::AetherKit.NotifyStyle.LogOnly && !plugin.IsEnabled(plugin.PluginLog))
+            ImGui.TextColored(new System.Numerics.Vector4(1f, 0.6f, 0.3f, 1f), "「插件訊息」模組沒開，一般通知會完全看不到。");
+    }
+
     /// <summary>所有功能共用的 log 開關與資料夾。</summary>
     public static void Logs(CoreServices core)
     {

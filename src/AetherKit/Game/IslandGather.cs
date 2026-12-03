@@ -765,14 +765,23 @@ public sealed unsafe class IslandGather : IDisposable
                     continue;
                 }
 
-                // 騎上了：改走飛行路線
+                // 騎上了：改走飛行路線。要先停掉地面路線再算：飛行路線是從「叫的那一刻」的位置算起，
+                // 算的這幾秒地面路線還在往前走，算好換過去時會先折回騎上坐騎的地方再出發
                 if (!pathFly && GameState.Mounted && (Control.CanFly || underwater))
                 {
-                    nav.MoveCloseTo(point, true, GatherRange - 1f);
+                    nav.Stop();
                     pathFly = true;
-                    best = now;
+                    if (!nav.MoveCloseTo(point, true, GatherRange - 1f))
+                    {
+                        yield return Routine.Delay(0.5);
+                        nav.MoveCloseTo(point, true, GatherRange - 1f);
+                    }
+
+                    yield return Routine.Until(() => nav.Busy, 3);
+                    best = Distance(point);
                     since = DateTime.Now;
-                    Status = $"前往 {name}（{now:0} 米）";
+                    Status = $"前往 {name}（{best:0} 米）";
+                    continue;
                 }
 
                 // 邊走邊叫沒成功（被移動打斷）、還很遠：停下來叫

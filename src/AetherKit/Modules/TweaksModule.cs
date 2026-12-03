@@ -34,6 +34,7 @@ public sealed class TweaksModule : IModule
             new AetherialReduction(),
             new Materialize(),
             new CollectableExchange(),
+            new AutoRequestHandin(),
             new MiniCactpot(),
             new SellCards(),
             new WeeklyBingoOpen(),

@@ -7,6 +7,8 @@ using Dalamud.Game.ClientState.Fates;
 using Dalamud.Game.ClientState.Objects.Enums;
 using Dalamud.Game.ClientState.Objects.SubKinds;
 using Dalamud.Game.ClientState.Objects.Types;
+using Dalamud.Game.Text;
+using Dalamud.Game.Text.SeStringHandling;
 using Dalamud.Plugin.Services;
 using FFXIVClientStructs.FFXIV.Client.Game;
 using FFXIVClientStructs.FFXIV.Client.Game.Control;
@@ -205,6 +207,20 @@ public sealed unsafe class FateFarmer : IDisposable
 
     /// <summary>已經為這個 FATE 抄過近路（傳過一次就不再傳，免得來回）。</summary>
     private uint shortcutFate;
+
+    /// <summary>上一場 FATE 結束的時間；結束後馬上傳送常常沒反應。</summary>
+    private DateTime fateEndedAt = DateTime.MinValue;
+
+    private static readonly TimeSpan TeleportAfterFate = TimeSpan.FromSeconds(2);
+
+    /// <summary>傳送中遊戲回的錯誤訊息（「無法發動傳送」之類）記進 log，查傳送失敗的原因。</summary>
+    private void OnChatMessage(XivChatType type, int timestamp, ref SeString sender, ref SeString message, ref bool isHandled)
+    {
+        if (zoneJob == null && homeJob == null) return;
+        if (type != XivChatType.ErrorMessage && (int)type != 2105 && (int)type != 2108 && type != XivChatType.SystemMessage) return;
+
+        log.Write($"傳送中的遊戲訊息（{(int)type}）：{message.TextValue}");
+    }
 
     private enum JobResult
     {
@@ -413,6 +429,7 @@ public sealed unsafe class FateFarmer : IDisposable
         if (!subscribed)
         {
             Services.Framework.Update += OnUpdate;
+            Services.Chat.ChatMessage += OnChatMessage;
             subscribed = true;
         }
 
@@ -649,6 +666,23 @@ public sealed unsafe class FateFarmer : IDisposable
         nav.Stop();
         moveDest = null;
 
+        // FATE 剛結束、等級同步還沒解除時送傳送，詠唱會被同步解除打斷；
+        // 實測 2026-11-29 兩次在同步中（97 級）送出後，之後連回家都傳不出去，要重新登入才好。
+        // 等同步解除、FATE 結束滿 TeleportAfterFate 再送；最多等 15 秒
+        var synced = FateManager.Instance()->SyncedFateId != 0;
+        if ((synced || now - fateEndedAt < TeleportAfterFate) && now - job.Started < TimeSpan.FromSeconds(15))
+        {
+            var why = synced ? "等級同步還沒解除" : "FATE 剛結束";
+            if (job.LoggedBlock != why)
+            {
+                job.LoggedBlock = why;
+                log.Write($"傳送到 {job.Aetheryte.Name} 先等：{why}");
+            }
+
+            job.NextTry = now + TimeSpan.FromMilliseconds(500);
+            return JobResult.Working;
+        }
+
         // 送出前先問遊戲：有確認框開著（例如問要不要用傳送券）、或傳送技能現在不能用（5 = 傳送）時硬送，
         // 會跳「無法發動傳送，其他傳送正在進行」。先等，原因記一次
         // 狀態碼的意思沒全部實測過：擋太久（20 秒）就照送，免得判斷錯了連換區域都傳不出去
@@ -693,6 +727,7 @@ public sealed unsafe class FateFarmer : IDisposable
         if (subscribed)
         {
             Services.Framework.Update -= OnUpdate;
+            Services.Chat.ChatMessage -= OnChatMessage;
             subscribed = false;
         }
 
@@ -1236,6 +1271,7 @@ public sealed unsafe class FateFarmer : IDisposable
             moveDest = null;
             turningIn = false;
             chocoboDue = true;
+            fateEndedAt = DateTime.Now;
             killWatch = 0;
             dropWaitUntil = DateTime.MinValue;
             turnInAwaitDrop = DateTime.MinValue;
@@ -1311,6 +1347,13 @@ public sealed unsafe class FateFarmer : IDisposable
 
     private static readonly TimeSpan MountCombatWait = TimeSpan.FromSeconds(8);
 
+    /// <summary>開始想上坐騎的時間；MinValue = 現在不需要上坐騎。</summary>
+    private DateTime mountWantSince = DateTime.MinValue;
+
+    private DateTime mountGiveUpLog;
+    private static readonly TimeSpan MountRetryFor = TimeSpan.FromSeconds(6);
+    private static readonly TimeSpan MountRetryAfter = TimeSpan.FromSeconds(10);
+
     private void Travel(IPlayerCharacter player, Vector3 dest, float range, DateTime now, string label)
     {
         var distance = Vector3.Distance(player.Position, dest);
@@ -1322,16 +1365,36 @@ public sealed unsafe class FateFarmer : IDisposable
             return;
         }
 
-        if (!mounted && Config.UseMount && distance > Config.MountDistance && now >= nextMount
-            && (now >= noRemountUntil || distance > Config.MountDistance * 3)
-            && !Services.Condition[ConditionFlag.InCombat] && CanUse(ActionType.GeneralAction, MountRoulette))
+        // 該上坐騎：按了沒反應（實測 FATE 剛結束時常常吃不到）就原地每秒重按，最多等 MountRetryFor；
+        // 以前按一次後要隔 3 秒才重按，中間會先用走的出發一段，騎上了才改飛
+        var wantMount = !mounted && Config.UseMount && distance > Config.MountDistance
+                        && (now >= noRemountUntil || distance > Config.MountDistance * 3)
+                        && !Services.Condition[ConditionFlag.InCombat];
+        if (!wantMount) mountWantSince = DateTime.MinValue;
+        else
         {
-            nav.Stop();
-            moveDest = null;
-            ActionManager.Instance()->UseAction(ActionType.GeneralAction, MountRoulette);
-            nextMount = now + TimeSpan.FromSeconds(3);
-            Status = "上坐騎";
-            return;
+            // 放棄後先走一段（MountRetryAfter），再回來試一次
+            if (mountWantSince == DateTime.MinValue || now - mountWantSince > MountRetryFor + MountRetryAfter)
+                mountWantSince = now;
+            if (now - mountWantSince < MountRetryFor)
+            {
+                if (nav.Busy) nav.Stop();
+                moveDest = null;
+                if (now >= nextMount && CanUse(ActionType.GeneralAction, MountRoulette))
+                {
+                    ActionManager.Instance()->UseAction(ActionType.GeneralAction, MountRoulette);
+                    nextMount = now + TimeSpan.FromSeconds(1);
+                }
+
+                Status = "上坐騎";
+                return;
+            }
+
+            if (now >= mountGiveUpLog)
+            {
+                log.Write($"上坐騎 {MountRetryFor.TotalSeconds:0} 秒還沒騎上，先用走的");
+                mountGiveUpLog = now + TimeSpan.FromSeconds(30);
+            }
         }
 
         // 該上坐騎、但剛打完還在戰鬥狀態（沒有怪在打我，只是旗標還沒消）：原地等它消掉再上坐騎飛，

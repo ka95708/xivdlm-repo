@@ -29,9 +29,24 @@ public static class Notify
         else Services.Chat.Print(line);
     }
 
-    /// <summary>一般通知（流程完成、功能輸出），幾秒後消失。</summary>
-    public static void Info(string feature, string text) =>
-        Show(feature, text, NotificationType.Info, false);
+    /// <summary>一般通知（流程完成、功能輸出），幾秒後消失。照核心設定的「一般通知顯示方式」。</summary>
+    public static void Info(string feature, string text)
+    {
+        var style = Plugin.Instance?.Config.Core.NotifyStyle ?? NotifyStyle.Notification;
+        switch (style)
+        {
+            case NotifyStyle.LogOnly:
+                Record($"{feature}：{text}", false);
+                break;
+            case NotifyStyle.Chat:
+                Record($"{feature}：{text}", false);
+                Services.Chat.Print($"[{Source}] {feature}：{text}");
+                break;
+            default:
+                Show(feature, text, NotificationType.Info, false, style == NotifyStyle.Compact);
+                break;
+        }
+    }
 
     /// <summary>錯誤通知（不能開始、出錯停止）。</summary>
     public static void Error(string feature, string text) =>
@@ -41,7 +56,7 @@ public static class Notify
     public static void Attention(string feature, string text) =>
         Show(feature, text, NotificationType.Warning, true);
 
-    private static void Show(string feature, string text, NotificationType type, bool sticky)
+    private static void Show(string feature, string text, NotificationType type, bool sticky, bool compact = false)
     {
         Record($"{feature}：{text}", type is NotificationType.Error or NotificationType.Warning);
 
@@ -50,7 +65,7 @@ public static class Notify
             Title = $"{Source}：{feature}",
             Content = text,
             Type = type,
-            Minimized = false,
+            Minimized = compact,
         };
 
         if (sticky)

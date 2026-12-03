@@ -115,6 +115,7 @@ public sealed class CorePage
     private void DrawSettings()
     {
         CoreSettingsUi.PauseKey(core);
+        CoreSettingsUi.NotifyDisplay(core);
         CoreSettingsUi.Logs(core);
 
         foreach (var capability in core.All)

@@ -13,6 +13,9 @@ public class TweaksConfig
     /// <summary>一鍵分解：略過 HQ 道具。</summary>
     public bool DesynthSkipHq { get; set; } = true;
 
+    /// <summary>仙人微彩：玩完一張自動再跟 NPC 買下一張，直到今天的次數用完。</summary>
+    public bool MiniCactpotContinue { get; set; } = true;
+
     /// <summary>肖像更新確認：自動更新後在聊天欄提示。</summary>
     public bool PortraitUpdateNotify { get; set; } = true;
 
