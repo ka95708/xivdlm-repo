@@ -3,33 +3,28 @@ using System.Collections.Generic;
 using System.Linq;
 using FFXIVClientStructs.FFXIV.Client.UI.Misc;
 using Lumina.Excel.Sheets;
-using HotbarSlotType = FFXIVClientStructs.FFXIV.Client.UI.Misc.RaptureHotbarModule.HotbarSlotType;
 
 namespace AetherKit.Game;
 
-/// <summary>自動分區的一列：要顯示的東西，加上它屬於哪個職能（沒有就是 null）。</summary>
-public readonly record struct ContentRow(ActionItem Item, JobRole? Role);
+/// <summary>套裝列表的一組套裝。Index = 遊戲裡的套裝編號（從 0 算），換套裝用；Name＋Job 用來對自訂欄的釘選。</summary>
+public readonly record struct GearsetEntry(int Index, string Name, uint Job, JobRole Role, ActionItem Face);
+
+/// <summary>面板上的一個情感動作。</summary>
+public readonly record struct EmoteEntry(ushort Id, ActionItem Face);
 
 /// <summary>
-/// 自動分區的內容來源。每幀重讀 — 資料都在記憶體裡，成本可以忽略，
-/// 而且遊戲那邊一改（新增裝備組、調整常用順序）就立刻反映。
+/// 面板裡從遊戲讀的內容：套裝、情感動作。每幀重讀 — 資料都在記憶體裡，
+/// 而且遊戲那邊一改（新增套裝、做了新的情感動作）就立刻反映。
 ///
-/// 這裡只回答「有什麼」，不管顏色或排版：職能要用什麼顏色、小組怎麼排，是畫面的事。
+/// 這裡只回答「有什麼」，不管顏色或排版。
 /// </summary>
 public static unsafe class PanelContent
 {
-    public static IReadOnlyList<ContentRow> Get(SectionSource source) => source switch
+    public static List<GearsetEntry> Gearsets()
     {
-        SectionSource.Gearsets => Gearsets(),
-        SectionSource.EmoteFavorites => EmoteFavorites(),
-        _ => Array.Empty<ContentRow>()
-    };
-
-    private static List<ContentRow> Gearsets()
-    {
-        var result = new List<(ContentRow Row, byte Priority)>();
+        var result = new List<(GearsetEntry Entry, byte Priority)>();
         var module = RaptureGearsetModule.Instance();
-        if (module == null) return new List<ContentRow>();
+        if (module == null) return new List<GearsetEntry>();
 
         var jobs = Services.Data.GetExcelSheet<ClassJob>();
 
@@ -47,24 +42,22 @@ public static unsafe class PanelContent
             var abbreviation = job?.Abbreviation.ExtractText() ?? string.Empty;
             var icon = module->GetClassJobIconForGearset(i);
 
-            var item = new ActionItem
+            var face = new ActionItem
             {
                 Label = name,
                 SubLabel = string.IsNullOrEmpty(abbreviation)
                     ? $"IL {entry->ItemLevel}"
                     : $"{abbreviation} · IL {entry->ItemLevel}",
-                IconId = (uint)Math.Max(0, icon),
-                Command = GameCommands.GearsetByName(name),
-                Source = new GameSource { Type = (int)HotbarSlotType.GearSet, Id = (uint)i }
+                IconId = (uint)Math.Max(0, icon)
             };
 
             var role = RoleOf(entry->ClassJob, job?.Role ?? 0, job?.PrimaryStat ?? 0);
-            result.Add((new ContentRow(item, role), job?.UIPriority ?? byte.MaxValue));
+            result.Add((new GearsetEntry(i, name, entry->ClassJob, role, face), job?.UIPriority ?? byte.MaxValue));
         }
 
-        // 小組裡的順序跟遊戲職業頁一樣（騎士、戰士、暗黑騎士…），同職業多組時照裝備組編號。
+        // 小組裡的順序跟遊戲職業頁一樣（騎士、戰士、暗黑騎士…），同職業多組時照套裝編號。
         // OrderBy 是穩定排序，同職業的相對順序不變
-        return result.OrderBy(x => x.Priority).Select(x => x.Row).ToList();
+        return result.OrderBy(x => x.Priority).Select(x => x.Entry).ToList();
     }
 
     /// <summary>主屬性是智力的遠程算魔法職業（BaseParam 4 = 智力）。</summary>
@@ -87,36 +80,71 @@ public static unsafe class PanelContent
         }
     };
 
-    private static List<ContentRow> EmoteFavorites()
+    /// <summary>情感動作視窗的「常用」。</summary>
+    public static List<EmoteEntry> EmoteFavorites()
     {
-        var result = new List<ContentRow>();
         var module = EmoteHistoryModule.Instance();
-        if (module == null) return result;
+        return module == null ? new List<EmoteEntry>() : Emotes(module->Favorites);
+    }
 
-        var sheet = Services.Data.GetExcelSheet<Emote>();
-        if (sheet == null) return result;
+    /// <summary>情感動作視窗的「履歷」：最近做過的情感動作，新的在前面。</summary>
+    public static List<EmoteEntry> EmoteHistory()
+    {
+        var module = EmoteHistoryModule.Instance();
+        return module == null ? new List<EmoteEntry>() : Emotes(module->History);
+    }
 
-        foreach (var id in module->Favorites)
+    public static List<EmoteEntry> Emotes(ReadOnlySpan<ushort> ids)
+    {
+        var result = new List<EmoteEntry>(ids.Length);
+
+        foreach (var id in ids)
         {
-            if (id == 0) continue;
-
-            if (sheet.GetRowOrDefault(id) is not { } emote) continue;
-
-            var name = emote.Name.ExtractText();
-            if (string.IsNullOrWhiteSpace(name)) continue;
-
-            var command = GameCommands.Emote(emote);
-
-            result.Add(new ContentRow(new ActionItem
-            {
-                Label = name,
-                SubLabel = command,
-                IconId = emote.Icon,
-                Command = command,
-                Source = new GameSource { Type = (int)HotbarSlotType.Emote, Id = id }
-            }, null));
+            if (Emote(id) is { } entry)
+                result.Add(entry);
         }
 
+        return result;
+    }
+
+    public static List<EmoteEntry> Emotes(IEnumerable<uint> ids)
+    {
+        var result = new List<EmoteEntry>();
+
+        foreach (var id in ids)
+        {
+            if (id <= ushort.MaxValue && Emote((ushort)id) is { } entry)
+                result.Add(entry);
+        }
+
+        return result;
+    }
+
+    /// <summary>名稱、圖示、指令查一次就記住，不用每幀查表。</summary>
+    private static readonly Dictionary<ushort, EmoteEntry?> emoteCache = new();
+
+    private static EmoteEntry? Emote(ushort id)
+    {
+        if (id == 0) return null;
+        if (emoteCache.TryGetValue(id, out var cached)) return cached;
+
+        EmoteEntry? result = null;
+
+        if (Services.Data.GetExcelSheet<Emote>()?.GetRowOrDefault(id) is { } emote)
+        {
+            var name = emote.Name.ExtractText();
+            if (!string.IsNullOrWhiteSpace(name))
+            {
+                result = new EmoteEntry(id, new ActionItem
+                {
+                    Label = name,
+                    SubLabel = GameCommands.Emote(emote),
+                    IconId = emote.Icon
+                });
+            }
+        }
+
+        emoteCache[id] = result;
         return result;
     }
 }

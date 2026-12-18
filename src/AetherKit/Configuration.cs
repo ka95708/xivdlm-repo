@@ -4,65 +4,6 @@ using Dalamud.Configuration;
 
 namespace AetherKit;
 
-public enum ConditionKind
-{
-    /// <summary>Arg = ClassJob 的 row id。</summary>
-    Job,
-
-    CombatJob,
-    CrafterJob,
-    GathererJob,
-
-    /// <summary>Arg = TerritoryType。</summary>
-    Territory,
-
-    InCombat,
-    InDuty,
-    Mounted,
-    Crafting,
-    Gathering,
-    InCutscene,
-    InPvP,
-
-    /// <summary>Text = 插件的內部名稱（例如 WrathCombo），有載入就成立。</summary>
-    PluginLoaded,
-
-    /// <summary>Text = 插件提供的查詢名稱（例如 WrathCombo.GetAutoRotationState），回答「是」就成立。</summary>
-    PluginQuery,
-
-    /// <summary>Text = AetherKit 自己的開關代號（見 AetherKitStates，例如 fate、tweak:xxx），開著就成立。</summary>
-    AetherKit
-}
-
-public class ConditionEntry
-{
-    public ConditionKind Kind { get; set; }
-
-    /// <summary>職業或地圖這類需要參數的條件才用得到。</summary>
-    public uint Arg { get; set; }
-
-    /// <summary>插件名稱、查詢名稱這類文字參數。</summary>
-    public string Text { get; set; } = string.Empty;
-
-    /// <summary>反轉這一條的結果。</summary>
-    public bool Negate { get; set; }
-}
-
-/// <summary>
-/// 一組具名的顯示條件。做成共用的一組而不是每個地方各自勾一堆，
-/// 這樣「生產中」這種條件改一次就全部跟著改。
-/// </summary>
-public class ConditionSet
-{
-    public Guid Id { get; set; } = Guid.NewGuid();
-    public string Name { get; set; } = "新條件組";
-
-    /// <summary>true = 全部成立才算；false = 任一成立就算。</summary>
-    public bool RequireAll { get; set; } = true;
-
-    public List<ConditionEntry> Entries { get; set; } = new();
-}
-
 public class Configuration : IPluginConfiguration
 {
     /// <summary>
@@ -74,10 +15,6 @@ public class Configuration : IPluginConfiguration
     public int Version { get; set; } = CurrentVersion;
 
     public TopBarConfig TopBar { get; set; } = new();
-
-    public List<ConditionSet> ConditionSets { get; set; } = new();
-
-    public CursorConfig Cursor { get; set; } = new();
 
     public AutoLoginConfig AutoLogin { get; set; } = new();
 
@@ -120,17 +57,4 @@ public class Configuration : IPluginConfiguration
     public string LastSettingsPage { get; set; } = string.Empty;
 
     public Theme Theme { get; set; } = new();
-
-    public ConditionSet? FindConditionSet(Guid id)
-    {
-        if (id == Guid.Empty) return null;
-
-        foreach (var set in ConditionSets)
-        {
-            if (set.Id == id)
-                return set;
-        }
-
-        return null;
-    }
 }

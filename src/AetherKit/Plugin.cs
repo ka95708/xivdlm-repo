@@ -14,7 +14,7 @@ using AetherKit.UI;
 namespace AetherKit;
 
 /// <summary>
-/// 插件本體只放所有模組共用的基礎：設定檔、指令執行、管理視窗、圖示瀏覽器、模組的開關。
+/// 插件本體只放所有模組共用的基礎：設定檔、指令執行、管理視窗、模組的開關。
 /// 功能都在 Modules 底下，各自決定要加哪些視窗、聽哪些事件。
 /// </summary>
 public sealed class Plugin : IDalamudPlugin
@@ -62,7 +62,6 @@ public sealed class Plugin : IDalamudPlugin
 
     private readonly WindowSystem windows = new("AetherKit");
     private readonly ConfigWindow configWindow;
-    private readonly IconBrowser iconBrowser;
 
     /// <summary>ImGui 的狀態只能在繪製執行緒問，快照起來給遊戲執行緒用。</summary>
     public int FrameCount { get; private set; }
@@ -88,9 +87,7 @@ public sealed class Plugin : IDalamudPlugin
         Core = new CoreServices(this);
 
         configWindow = new ConfigWindow(this);
-        iconBrowser = new IconBrowser(this);
         windows.AddWindow(configWindow);
-        windows.AddWindow(iconBrowser);
 
         Toolbar = new ToolbarModule(this);
         Modules = new IModule[]
@@ -187,70 +184,13 @@ public sealed class Plugin : IDalamudPlugin
     /// <summary>打開設定視窗的核心能力頁（模組頁上的「核心能力設定」按鈕用）。</summary>
     public void OpenCorePage() => configWindow.ShowCorePage();
 
-    public void OpenConditions(ConditionSet? set) => configWindow.OpenConditions(set);
-
     /// <summary>
-    /// 匯入取代了部分設定之後：開著的面板與正在設定的快捷鍵指著的是舊物件，先收掉，
+    /// 匯入取代了部分設定之後：開著的面板可能指著舊的設定，先收掉，
     /// 下一幀畫面就會照新的設定重畫。
     /// </summary>
     public void AfterImport()
     {
-        Toolbar.Panels.IsOpen = false;
-        Toolbar.Hotkeys.Capturing = null;
-        Save();
-    }
-
-    public void OpenIconBrowser(ActionItem item) => iconBrowser.OpenFor(item);
-
-    public void OpenIconBrowser(string label, Func<uint> get, Action<uint> set) =>
-        iconBrowser.OpenFor(label, get, set);
-
-    /// <summary>執行工具列按鈕、開關。面板項目不在這裡執行（它是滑過或點一下展開）。</summary>
-    public void Execute(TopBarItem item)
-    {
-        if (item.Kind != ItemKind.Panel)
-            Press(item);
-    }
-
-    /// <summary>
-    /// 按下一個有狀態的按鈕：執行目前狀態的指令，多狀態的話換下一個。
-    /// 工具列按鈕、快捷鍵、面板裡的自訂項目都走這裡，行為才會一致。
-    /// </summary>
-    public void Press(StatefulItem item)
-    {
-        // 不能按（條件不成立、讀不到開關狀態）就不做，快捷鍵也一樣
-        if (UI.ToolbarItemState.BlockedReason(Config, item) is { } reason)
-        {
-            Services.Log.Debug($"略過 {item.Current.Label}：{reason}");
-            return;
-        }
-
-        if (item.IsToggle)
-        {
-            PressToggle(item);
-            return;
-        }
-
-        Executor.Enqueue(item.Current.Command);
-
-        if (!item.Cycles) return;
-
-        item.Advance();
-        Save();
-    }
-
-    /// <summary>
-    /// 開關：開著就執行關掉的指令，關著就執行打開的指令。
-    /// 有狀態來源的不自己記，等遊戲或插件真的變了，下一幀畫面就跟著變。
-    /// </summary>
-    private void PressToggle(StatefulItem item)
-    {
-        var on = UI.ToolbarItemState.IsOn(item) == true;
-        Executor.Enqueue(on ? item.OffCommand : item.Current.Command);
-
-        if (item.StateSource != null) return;
-
-        item.IsOn = !on;
+        Toolbar.Panels.Close();
         Save();
     }
 
@@ -287,19 +227,6 @@ public sealed class Plugin : IDalamudPlugin
 
     private void OnCommand(string command, string args)
     {
-        if (args.Trim().Equals("edit", StringComparison.OrdinalIgnoreCase))
-        {
-            if (!IsEnabled(Toolbar))
-            {
-                Notify.Reply("工具列模組沒有啟用，請先在設定的「模組」分頁打開。", true);
-                return;
-            }
-
-            Toolbar.EditMode = !Toolbar.EditMode;
-            Notify.Reply(Toolbar.EditMode ? "已進入編輯模式。" : "已離開編輯模式。");
-            return;
-        }
-
         if (args.Trim().Equals("log", StringComparison.OrdinalIgnoreCase))
         {
             if (!IsEnabled(PluginLog))

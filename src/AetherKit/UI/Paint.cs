@@ -14,15 +14,12 @@ public static class Paint
     /// <summary>副標比主標小一點。</summary>
     private const float SubLabelScale = 0.85f;
 
-    private const float GripSize = 14f;
-    private const float GripArm = 10f;
-
     private static Theme Theme => Plugin.Instance.Config.Theme;
 
     public static uint Color(Vector4 c) => ImGui.ColorConvertFloat4ToU32(c);
 
     /// <summary>
-    /// 這次放開左鍵是不是拖曳的結尾。編輯模式下左鍵點擊照常執行、拖曳則是排序，
+    /// 這次放開左鍵是不是拖曳的結尾。面板裡的套裝、情感動作點一下執行、拖曳則是搬到自訂區，
     /// 拖完放回原處時按鈕也會回報「點了」，要靠這個分開。
     /// GetMouseDragDelta 只有移動超過拖曳門檻才不是零，放開的那一幀也還拿得到。
     /// </summary>
@@ -315,79 +312,23 @@ public static class Paint
     public static void Hint(Vector2 pos, string text) =>
         ImGui.GetWindowDrawList().AddText(pos, Color(Theme.TextMuted), text);
 
-    /// <summary>編輯模式下的外框。畫在內容外面一點，版面才不會因為進出編輯模式而移動。</summary>
-    public static void Outline(Vector2 min, Vector2 max, bool highlighted, bool accent = false)
+    public const float SwitchWidth = 28f;
+    public const float SwitchHeight = 16f;
+
+    /// <summary>開關的 switch：開著是亮色底、圓點在右；關著是灰底、圓點在左。不能按時整個淡掉。</summary>
+    public static void Switch(ImDrawListPtr draw, Vector2 min, bool on, bool enabled)
     {
         var theme = Theme;
-        var inset = new Vector2(theme.OutlineInset);
-        var color = accent ? theme.Accent : highlighted ? theme.OutlineActive : theme.Outline;
+        var max = min + new Vector2(SwitchWidth, SwitchHeight);
+        var radius = SwitchHeight / 2f;
+        var alpha = enabled ? 1f : 0.4f;
 
-        ImGui.GetWindowDrawList().AddRect(min - inset, max + inset, Color(color), theme.Rounding);
+        var track = on ? theme.Positive : theme.TextSecondary with { W = theme.TextSecondary.W * 0.45f };
+        draw.AddRectFilled(min, max, Color(track with { W = track.W * alpha }), radius);
+
+        var knob = new Vector2(on ? max.X - radius : min.X + radius, min.Y + radius);
+        draw.AddCircleFilled(knob, radius - 2f, Color(theme.TextPrimary with { W = alpha }));
     }
-
-    /// <summary>
-    /// 右下角的縮放把手，面板和分區共用同一個樣子。
-    /// 點擊範圍往角落外面多延伸一點：裡面被捲動用的子視窗蓋住，
-    /// 範圍全放在裡面的話滑鼠點不到。回傳這一幀拖了多少；fit = 連點兩下，要縮到剛好包住內容。
-    /// </summary>
-    /// <summary>拖曳調整大小時一格多少：寬高都是這個的倍數，分區、面板的邊比較容易對齊。</summary>
-    private static float SizeStep => MathF.Max(1f, Theme.SizeStep);
-
-    /// <summary>這次拖曳還沒用掉的零頭（滑鼠移動不到一格的部分累積起來）。</summary>
-    private static Vector2 snapRest;
-
-    /// <summary>
-    /// 拖曳後的新大小，對齊到 SizeStep 的倍數。滑鼠每幀只動一點點，所以把不到一格的零頭留著，累積夠了才跳一格。
-    /// </summary>
-    public static Vector2 SnapSize(Vector2 current, Vector2 delta)
-    {
-        var target = current + delta + snapRest;
-        var snapped = new Vector2(MathF.Round(target.X / SizeStep) * SizeStep, MathF.Round(target.Y / SizeStep) * SizeStep);
-        snapRest = target - snapped;
-        return snapped;
-    }
-
-    public static Vector2 ResizeGrip(string id, Vector2 corner, out bool fit)
-    {
-        var theme = Theme;
-
-        // 放在自己的小子視窗裡：子視窗後建的蓋在先建的上面，旁邊、右下的分區（也是子視窗）才不會擋住把手
-        ImGui.SetCursorScreenPos(corner - new Vector2(GripArm));
-        ImGui.BeginChild($"{id}##host", new Vector2(GripSize), false,
-            ImGuiWindowFlags.NoBackground | ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse);
-        ImGui.InvisibleButton(id, new Vector2(GripSize));
-
-        // 剛按下：上一次拖曳剩下的零頭不要帶過來
-        if (ImGui.IsItemActivated())
-            snapRest = Vector2.Zero;
-
-        var active = ImGui.IsItemActive();
-        var hovered = ImGui.IsItemHovered();
-        var color = Color(active ? theme.TextPrimary : hovered ? theme.OutlineActive : theme.Outline);
-
-        var draw = ImGui.GetWindowDrawList();
-        draw.AddLine(corner - new Vector2(GripArm, 0), corner, color, 2f);
-        draw.AddLine(corner - new Vector2(0, GripArm), corner, color, 2f);
-
-        if (hovered || active)
-            ImGui.SetMouseCursor(ImGuiMouseCursor.ResizeNwse);
-
-        if (hovered)
-            ImGui.SetTooltip("拖曳調整大小，連點兩下縮到剛好");
-
-        fit = hovered && ImGui.IsMouseDoubleClicked(ImGuiMouseButton.Left);
-
-        var drag = active && ImGui.IsMouseDragging(ImGuiMouseButton.Left)
-            ? ImGui.GetIO().MouseDelta
-            : Vector2.Zero;
-
-        ImGui.EndChild();
-        return drag;
-    }
-
-    /// <summary>「縮到剛好」的大小往上取到 SizeStep 的倍數：內容放得下，邊也跟拖曳的一樣對齊。</summary>
-    public static Vector2 CeilSize(Vector2 size) =>
-        new(MathF.Ceiling(size.X / SizeStep - 0.01f) * SizeStep, MathF.Ceiling(size.Y / SizeStep - 0.01f) * SizeStep);
 
     /// <summary>
     /// 設定視窗裡的小節標題。設定視窗用的是 Dalamud 原生樣式（跟其他插件一致），

@@ -7,7 +7,6 @@ using FFXIVClientStructs.FFXIV.Client.System.String;
 using FFXIVClientStructs.FFXIV.Client.UI;
 using FFXIVClientStructs.FFXIV.Client.UI.Agent;
 using FFXIVClientStructs.FFXIV.Client.UI.Misc;
-using HotbarSlotType = FFXIVClientStructs.FFXIV.Client.UI.Misc.RaptureHotbarModule.HotbarSlotType;
 
 namespace AetherKit.Game;
 
@@ -30,17 +29,13 @@ public unsafe partial class CommandExecutor : IDisposable
         Services.Framework.Update += OnUpdate;
     }
 
-    /// <summary>
-    /// 執行一個項目。direct = 用 Source 直接呼叫遊戲函式（自動分區的套裝與情感動作）；
-    /// 手動項目的指令可能被使用者改過（例如情感動作後面加一句話），所以照指令跑。
-    /// </summary>
-    public void Run(ActionItem item, bool direct)
-    {
-        if (direct && item.Source is { } source && TryDirect(source))
-            return;
+    /// <summary>換套裝：直接呼叫遊戲函式，不繞指令。</summary>
+    public void EquipGearset(int index) =>
+        queue.Enqueue(($"換套裝 #{index + 1}", () => Equip(index), 0));
 
-        Enqueue(item.Command);
-    }
+    /// <summary>做情感動作：直接呼叫遊戲函式，不繞指令。</summary>
+    public void Emote(ushort emoteId) =>
+        queue.Enqueue(($"情感動作 #{emoteId}", () => ExecuteEmote(emoteId), 0));
 
     public void Enqueue(string command)
     {
@@ -110,25 +105,6 @@ public unsafe partial class CommandExecutor : IDisposable
         return result;
     }
 
-    private bool TryDirect(GameSource source)
-    {
-        switch ((HotbarSlotType)source.Type)
-        {
-            case HotbarSlotType.GearSet:
-                var gearset = (int)source.Id;
-                queue.Enqueue(($"換套裝 #{gearset + 1}", () => EquipGearset(gearset), 0));
-                return true;
-
-            case HotbarSlotType.Emote:
-                var emote = (ushort)source.Id;
-                queue.Enqueue(($"情感動作 #{emote}", () => ExecuteEmote(emote), 0));
-                return true;
-
-            default:
-                return false;
-        }
-    }
-
     private void OnUpdate(IFramework framework)
     {
         if (queue.Count == 0) return;
@@ -153,7 +129,7 @@ public unsafe partial class CommandExecutor : IDisposable
         }
     }
 
-    private static void EquipGearset(int index)
+    private static void Equip(int index)
     {
         var module = RaptureGearsetModule.Instance();
         if (module == null || !module->IsValidGearset(index))

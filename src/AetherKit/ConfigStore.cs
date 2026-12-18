@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using Dalamud.Plugin.Services;
@@ -73,33 +74,8 @@ public class ConfigStore : IDisposable
         fate.Blacklist = fate.Blacklist.Distinct().ToList();
         fate.Zones = fate.Zones.Distinct().ToList();
 
-        var indicators = config.Cursor.Indicators;
-        if (indicators.Count > CursorConfig.MaxIndicators)
-            indicators.RemoveRange(CursorConfig.MaxIndicators, indicators.Count - CursorConfig.MaxIndicators);
-
-        foreach (var item in config.TopBar.Items)
-        {
-            EnsureState(item);
-
-            if (item.Kind == ItemKind.Panel)
-                item.Panel ??= new PanelConfig();
-
-            if (item.Panel == null) continue;
-
-            item.Panel.Columns.RemoveAll(column => column.Count == 0);
-
-            foreach (var section in item.Panel.Sections)
-            {
-                foreach (var panelItem in section.Items)
-                    EnsureState(panelItem);
-            }
-        }
-    }
-
-    private static void EnsureState(StatefulItem item)
-    {
-        if (item.States.Count == 0)
-            item.States.Add(new ActionItem());
+        // 情感動作自訂區第一次用：放進舊版「特殊」那一組（改變姿勢、坐下、張望）
+        config.TopBar.EmotePins ??= new List<uint> { 90, 50, 22 };
     }
 
     /// <summary>標記設定已變更，稍後自動寫檔。</summary>

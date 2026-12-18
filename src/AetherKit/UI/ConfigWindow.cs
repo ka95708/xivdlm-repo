@@ -22,21 +22,15 @@ public class ConfigWindow : Window
     // 共用頁的代號。模組頁用模組自己的 Id
     private const string CorePageId = "core";
     private const string ThemePage = "theme";
-    private const string HotkeysPage = "hotkeys";
     private const string TransferPage = "transfer";
 
     private readonly Plugin plugin;
-    private readonly HotkeySettings hotkeys;
     private readonly TransferSettings transfer;
     private readonly CorePage corePage;
-
-    /// <summary>下一次畫模組頁時要切過去的分頁（從工具列選單按「管理條件組…」時用）。</summary>
-    private string? requestedTab;
 
     public ConfigWindow(Plugin plugin) : base("AetherKit 設定###AetherKitConfig")
     {
         this.plugin = plugin;
-        hotkeys = new HotkeySettings(plugin);
         transfer = new TransferSettings(plugin);
         corePage = new CorePage(plugin.Core);
         Size = new Vector2(820, 560);
@@ -46,15 +40,6 @@ public class ConfigWindow : Window
             MinimumSize = new Vector2(640, 380),
             MaximumSize = new Vector2(float.MaxValue, float.MaxValue)
         };
-    }
-
-    /// <summary>直接打開工具列頁的條件組分頁，並選好那一組。</summary>
-    public void OpenConditions(ConditionSet? set)
-    {
-        plugin.Toolbar.Conditions.Select(set);
-        Page = plugin.Toolbar.Id;
-        requestedTab = ToolbarModule.ConditionsTab;
-        IsOpen = true;
     }
 
     public void ShowCorePage()
@@ -82,7 +67,7 @@ public class ConfigWindow : Window
 
     private bool IsKnownPage(string page)
     {
-        if (page is CorePageId or ThemePage or HotkeysPage or TransferPage) return true;
+        if (page is CorePageId or ThemePage or TransferPage) return true;
         if (page == TweakSearchPage || TweakGroupOf(page) != null) return true;
 
         foreach (var module in plugin.Modules)
@@ -124,7 +109,6 @@ public class ConfigWindow : Window
 
         NavItem("核心能力", CorePageId, page);
         NavItem("主題", ThemePage, page);
-        NavItem("快捷鍵列表", HotkeysPage, page);
         NavItem("匯入匯出", TransferPage, page);
     }
 
@@ -249,11 +233,6 @@ public class ConfigWindow : Window
                 DrawThemeTab();
                 return;
 
-            case HotkeysPage:
-                PageHeading("快捷鍵列表", "所有模組裡設了快捷鍵的項目，看哪些鍵已經用掉、有沒有重複。");
-                hotkeys.Draw();
-                return;
-
             case TransferPage:
                 PageHeading("匯入匯出", "把設定複製成一行文字保存或分享；可以只匯出、只套用其中幾部分。");
                 transfer.Draw();
@@ -314,14 +293,12 @@ public class ConfigWindow : Window
 
         foreach (var tab in module.SettingsTabs)
         {
-            var flags = tab.Title == requestedTab ? ImGuiTabItemFlags.SetSelected : ImGuiTabItemFlags.None;
-            if (!ImGui.BeginTabItem(tab.Title, flags)) continue;
+            if (!ImGui.BeginTabItem(tab.Title)) continue;
 
             tab.Draw();
             ImGui.EndTabItem();
         }
 
-        requestedTab = null;
         ImGui.EndTabBar();
     }
 
@@ -356,9 +333,7 @@ public class ConfigWindow : Window
         Paint.SettingsHeading("狀態");
         ColorRow("強調色", () => theme.Accent, v => theme.Accent = v);
         ColorRow("刪除", () => theme.Danger, v => theme.Danger = v);
-        ColorRow("成立", () => theme.Positive, v => theme.Positive = v);
-        ColorRow("編輯外框", () => theme.Outline, v => theme.Outline = v);
-        ColorRow("編輯外框（滑過）", () => theme.OutlineActive, v => theme.OutlineActive = v);
+        ColorRow("開關開著", () => theme.Positive, v => theme.Positive = v);
 
         Paint.SettingsHeading("職能底色");
         ColorRow("坦克", () => theme.RoleTank, v => theme.RoleTank = v);

@@ -10,7 +10,7 @@ namespace AetherKit;
 // 算出來的屬性一律標 [JsonIgnore]：Newtonsoft 會把有 getter 的屬性也寫進檔案，
 // 不標的話設定檔會多出一堆雜訊，而且存檔時會去呼叫那些 getter。
 
-/// <summary>工具列項目要顯示什麼。</summary>
+/// <summary>工具列卡片要顯示什麼。</summary>
 public enum ItemStyle
 {
     IconOnly,
@@ -18,16 +18,7 @@ public enum ItemStyle
     IconAndText
 }
 
-/// <summary>從遊戲拖進來時的原始身分，之後要做冷卻顯示、可用狀態都靠它。</summary>
-public class GameSource
-{
-    /// <summary>HotbarSlotType 的值。</summary>
-    public int Type { get; set; }
-
-    public uint Id { get; set; }
-}
-
-/// <summary>一個可執行的東西：工具列按鈕的一個狀態，或面板裡手動放的一個項目。</summary>
+/// <summary>畫在工具列、面板上的一格：名稱、副標、圖示。只是畫面用，不存檔。</summary>
 public class ActionItem
 {
     public string Label { get; set; } = string.Empty;
@@ -37,21 +28,8 @@ public class ActionItem
 
     public uint IconId { get; set; }
 
-    /// <summary>圖示改灰階、字變淡。開關的「關」通常勾這個，一眼看得出狀態。</summary>
+    /// <summary>圖示改灰階、字變淡。</summary>
     public bool Grayscale { get; set; }
-
-    /// <summary>一行一個指令，// 開頭是註解。不是 / 開頭的行執行時會被略過，不會變成發言。</summary>
-    public string Command { get; set; } = string.Empty;
-
-    /// <summary>從遊戲拖進來的才有。</summary>
-    public GameSource? Source { get; set; }
-
-    public ActionItem Clone()
-    {
-        var copy = (ActionItem)MemberwiseClone();
-        copy.Source = Source == null ? null : new GameSource { Type = Source.Type, Id = Source.Id };
-        return copy;
-    }
 }
 
 /// <summary>快捷鍵。存 Windows 虛擬鍵碼。</summary>
@@ -67,29 +45,6 @@ public class Hotkey
 
     [JsonIgnore]
     public bool IsSet => Key != 0;
-
-    /// <summary>同一組按鍵（都沒設定不算）。兩個項目設成同一組時要提醒。</summary>
-    public bool SameAs(Hotkey other) =>
-        IsSet && Key == other.Key && Ctrl == other.Ctrl && Alt == other.Alt && Shift == other.Shift;
-
-    public void Clear()
-    {
-        Key = 0;
-        Ctrl = Alt = Shift = false;
-    }
-}
-
-/// <summary>分區的內容從哪來。</summary>
-public enum SectionSource
-{
-    /// <summary>自己拖進來、自己排。</summary>
-    Manual,
-
-    /// <summary>讀遊戲的裝備組，按職能分小組。</summary>
-    Gearsets,
-
-    /// <summary>讀遊戲的情感動作常用列表。</summary>
-    EmoteFavorites
 }
 
 /// <summary>職能。裝備組按這個分小組，跟遊戲職業頁一樣把遠程分成物理與魔法。</summary>
@@ -104,312 +59,28 @@ public enum JobRole
     Gatherer
 }
 
-/// <summary>
-/// 欄的共用操作：面板的分區、套裝列表的職能小組都是「幾欄，每欄由上到下」。
-/// 兩邊拖曳的規則一樣，所以搬動的邏輯也只寫一份。
-/// </summary>
-public static class Columns
+/// <summary>套裝列表右邊「自訂」欄裡的一組套裝。用名稱＋職業認，改名或換職業就對不上，自動回到左邊。</summary>
+public class GearsetPin
 {
-    /// <summary>
-    /// 把 item 搬到第 column 欄的第 index 個位置。
-    /// newColumn = 在第 column 個位置插一個新欄、只放它（拖到兩欄之間或最右邊）；
-    /// column 超出欄數時也是開新欄。搬走後變空的欄會被拿掉。
-    /// </summary>
-    public static void Move<T>(List<List<T>> columns, T item, int column, int index, bool newColumn)
-    {
-        for (var c = 0; c < columns.Count; c++)
-        {
-            var at = columns[c].IndexOf(item);
-            if (at < 0) continue;
+    public string Name { get; set; } = string.Empty;
 
-            columns[c].RemoveAt(at);
-
-            // 同一欄往下搬：移除後後面的位置往前一格
-            if (!newColumn && c == column && at < index)
-                index--;
-
-            break;
-        }
-
-        // 空欄等插完再拿掉，前面算好的欄號才不會跑掉
-        if (newColumn || column >= columns.Count)
-        {
-            columns.Insert(Math.Clamp(column, 0, columns.Count), new List<T> { item });
-        }
-        else
-        {
-            var target = columns[column];
-            target.Insert(Math.Clamp(index, 0, target.Count), item);
-        }
-
-        columns.RemoveAll(c => c.Count == 0);
-    }
+    /// <summary>ClassJob 的 row id。</summary>
+    public uint Job { get; set; }
 }
 
 /// <summary>
-/// 有開關／循環狀態的按鈕：工具列按鈕、面板裡自訂區塊的項目都是。
-/// 外觀永遠是目前狀態的名稱與圖示；按一次執行目前狀態的指令，然後換下一個。
+/// 工具列。內容寫死在 UI/ToolbarLayout.cs，這裡只存使用者在畫面上調的東西：位置、拖進自訂區的套裝與情感動作。
+/// 類別名稱沿用舊版，舊設定檔裡的位置才讀得回來（其他舊欄位載入時會被略過）。
 /// </summary>
-public abstract class StatefulItem
-{
-    /// <summary>游標提示靠它指到某個項目。拖曳排序搬的是同一個物件，ID 不會變。</summary>
-    public Guid Id { get; set; } = Guid.NewGuid();
-
-    /// <summary>至少一個。由 ConfigStore 載入時補齊，這裡不在 getter 裡偷偷修改。</summary>
-    public List<ActionItem> States { get; set; } = new();
-
-    public int StateIndex { get; set; }
-
-    /// <summary>
-    /// 按下等於點一下。工具列按鈕與自訂項目是執行，展開面板的卡片是開關它的面板。
-    /// </summary>
-    public Hotkey Hotkey { get; set; } = new();
-
-    /// <summary>可以按的條件（條件組）。Guid.Empty = 一直可以按。工具列按鈕、開關、面板的自訂項目都有。</summary>
-    public Guid EnableConditionSetId { get; set; }
-
-    /// <summary>不能按的時候藏起來，不是變灰。</summary>
-    public bool HideWhenDisabled { get; set; }
-
-    /// <summary>是不是開關：開著時按下執行關掉的指令（OffCommand），關著時執行打開的指令（目前狀態的 Command）。</summary>
-    [JsonIgnore]
-    public virtual bool IsToggle => false;
-
-    /// <summary>開關：關掉的指令。打開的指令是目前狀態的 Command。</summary>
-    public string OffCommand { get; set; } = string.Empty;
-
-    /// <summary>開關沒有狀態來源時，自己記的開或關。</summary>
-    public bool IsOn { get; set; }
-
-    /// <summary>開關的狀態來源：這一條成立 = 開著。null = 自己記（IsOn）。</summary>
-    public ConditionEntry? StateSource { get; set; }
-
-    [JsonIgnore]
-    public ActionItem Current => States[Math.Clamp(StateIndex, 0, States.Count - 1)];
-
-    [JsonIgnore]
-    public bool Cycles => States.Count > 1;
-
-    public void Advance()
-    {
-        if (States.Count < 2) return;
-
-        StateIndex = (StateIndex + 1) % States.Count;
-    }
-}
-
-/// <summary>自訂區塊裡的一個項目。</summary>
-public class PanelItem : StatefulItem
-{
-    /// <summary>是開關（不是一般項目）。</summary>
-    public bool Toggle { get; set; }
-
-    [JsonIgnore]
-    public override bool IsToggle => Toggle;
-
-    public static PanelItem From(ActionItem state) => new() { States = { state } };
-
-    /// <summary>複製一份：設定全部一樣，ID 換新、快捷鍵清掉（免得兩個一起觸發）。</summary>
-    public PanelItem Duplicate()
-    {
-        var copy = JsonConvert.DeserializeObject<PanelItem>(JsonConvert.SerializeObject(this))!;
-        copy.Id = Guid.NewGuid();
-        copy.Hotkey = new Hotkey();
-        return copy;
-    }
-}
-
-/// <summary>
-/// 面板裡的一個分區：固定寬高的一塊，內容超出就自己捲動。
-/// 分區放在面板的欄裡，由上到下，位置靠拖曳調整。
-/// </summary>
-public class PanelSection
-{
-    public Guid Id { get; set; } = Guid.NewGuid();
-    public string Title { get; set; } = string.Empty;
-    public SectionSource Source { get; set; } = SectionSource.Manual;
-
-    public float Width { get; set; } = 200f;
-    public float Height { get; set; } = 160f;
-
-    /// <summary>
-    /// 一個項目有多寬：每幀照整個面板裡最長的名稱算（PanelWindow.Layout），同一個面板都一樣寬，不存檔。欄數 = 分區寬度能塞幾個。
-    /// </summary>
-    [JsonIgnore]
-    public float ItemWidth { get; set; } = 180f;
-
-    /// <summary>一排幾欄。0 = 自動（分區寬度塞得下幾欄就幾欄）。套裝列表照職能小組分欄，不看這個。</summary>
-    public int ColumnCount { get; set; }
-
-    /// <summary>放得下名稱的最小格寬（整個面板一樣），分區最窄只能縮到這裡。每幀算，不存檔。</summary>
-    [JsonIgnore]
-    public float MinItemWidth { get; set; } = 80f;
-
-    /// <summary>Source == Manual 時的內容。</summary>
-    public List<PanelItem> Items { get; set; } = new();
-
-    /// <summary>
-    /// 套裝列表的職能小組怎麼分欄：每個內層清單是一欄，由上到下。像遊戲的職業頁那樣固定擺，不自動流動。
-    /// 預設是空的而不是先填好：Newtonsoft 載入時會沿用預設的清單再往後加，先填好的話每次載入都會變兩倍。
-    /// </summary>
-    public List<List<JobRole>> RoleColumns { get; set; } = new();
-
-    /// <summary>沒調過時的擺法：左坦克近戰、中治療遠程、右生產採集。</summary>
-    private static readonly JobRole[][] DefaultRoleColumns =
-    {
-        new[] { JobRole.Tank, JobRole.Melee },
-        new[] { JobRole.Healer, JobRole.PhysicalRanged, JobRole.MagicalRanged },
-        new[] { JobRole.Crafter, JobRole.Gatherer }
-    };
-
-    /// <summary>實際的分欄：照使用者排的，重複的去掉、空欄去掉，漏掉的職能補在最後一欄。</summary>
-    public List<List<JobRole>> ResolvedRoleColumns()
-    {
-        var source = RoleColumns.Count > 0
-            ? RoleColumns
-            : DefaultRoleColumns.Select(column => column.ToList()).ToList();
-
-        var seen = new HashSet<JobRole>();
-        var result = new List<List<JobRole>>();
-
-        foreach (var column in source)
-        {
-            var roles = column.Where(seen.Add).ToList();
-            if (roles.Count > 0)
-                result.Add(roles);
-        }
-
-        var missing = Enum.GetValues<JobRole>().Where(seen.Add).ToList();
-        if (missing.Count > 0)
-        {
-            if (result.Count == 0)
-                result.Add(new List<JobRole>());
-
-            result[^1].AddRange(missing);
-        }
-
-        return result;
-    }
-
-    /// <summary>把一組搬到第 column 欄的第 index 個位置。column 等於欄數 = 開一個新欄。</summary>
-    public void MoveRole(JobRole role, int column, int index)
-    {
-        var columns = ResolvedRoleColumns();
-        Columns.Move(columns, role, column, index, newColumn: false);
-        RoleColumns = columns;
-    }
-
-    [JsonIgnore]
-    public bool IsAuto => Source != SectionSource.Manual;
-
-    /// <summary>套裝列表自己按職能分小組，小組標題就取代了分區標題。</summary>
-    [JsonIgnore]
-    public bool HasGroups => Source == SectionSource.Gearsets;
-}
-
-/// <summary>
-/// 由工具列項目展開的面板。有自己的寬高，內容超出就捲動（上下、左右都會）。
-/// 分區放在欄裡：每個內層清單是一欄，由上到下。欄的位置固定，不隨面板寬度換行。
-/// </summary>
-public class PanelConfig
-{
-    public float Width { get; set; } = 420f;
-    public float Height { get; set; } = 280f;
-
-    /// <summary>預設空的，理由同 RoleColumns。</summary>
-    public List<List<PanelSection>> Columns { get; set; } = new();
-
-    [JsonIgnore]
-    public IEnumerable<PanelSection> Sections => Columns.SelectMany(column => column);
-
-    public void RemoveSection(PanelSection section)
-    {
-        foreach (var column in Columns)
-            column.Remove(section);
-
-        Columns.RemoveAll(c => c.Count == 0);
-    }
-
-    /// <summary>搬到指定位置；還不在面板裡的分區也可以，等於新增在那裡。</summary>
-    public void MoveSection(PanelSection section, int column, int index, bool newColumn) =>
-        AetherKit.Columns.Move(Columns, section, column, index, newColumn);
-}
-
-/// <summary>工具列項目按下去做什麼。</summary>
-public enum ItemKind
-{
-    /// <summary>滑鼠移上去展開面板。</summary>
-    Panel,
-
-    /// <summary>直接執行。多個狀態時每按一次換一個。</summary>
-    Button,
-
-    /// <summary>開關：開著時按下執行「關掉的指令」，關著時執行「打開的指令」。狀態可以跟著遊戲或插件。</summary>
-    Toggle
-}
-
-/// <summary>
-/// 工具列的一個項目。面板只有一個狀態，按鈕可以有很多個（開關、循環）。
-/// 面板直接存在項目裡面，不另外用 ID 對照 — 刪項目就連面板一起刪，不會留下孤兒。
-/// </summary>
-public class TopBarItem : StatefulItem
-{
-    public ItemKind Kind { get; set; } = ItemKind.Panel;
-    public ItemStyle Style { get; set; } = ItemStyle.IconAndText;
-
-    /// <summary>Kind == Panel 時的內容。</summary>
-    public PanelConfig? Panel { get; set; }
-
-    [JsonIgnore]
-    public override bool IsToggle => Kind == ItemKind.Toggle;
-
-    /// <summary>
-    /// 複製一份：設定全部一樣，但 ID 都換新的（面板、分區、項目也是），快捷鍵清掉免得兩個一起觸發。
-    /// </summary>
-    public TopBarItem Duplicate()
-    {
-        var copy = JsonConvert.DeserializeObject<TopBarItem>(JsonConvert.SerializeObject(this))!;
-        copy.Id = Guid.NewGuid();
-        copy.Hotkey = new Hotkey();
-
-        if (copy.Panel != null)
-        {
-            foreach (var section in copy.Panel.Sections)
-            {
-                section.Id = Guid.NewGuid();
-                foreach (var item in section.Items)
-                {
-                    item.Id = Guid.NewGuid();
-                    item.Hotkey = new Hotkey();
-                }
-            }
-        }
-
-        return copy;
-    }
-
-    public static TopBarItem NewPanel(string label) => new()
-    {
-        Kind = ItemKind.Panel,
-        States = { new ActionItem { Label = label } },
-        Panel = new PanelConfig()
-    };
-
-    public static TopBarItem NewButton(string label) => new()
-    {
-        Kind = ItemKind.Button,
-        States = { new ActionItem { Label = label } }
-    };
-}
-
-/// <summary>工具列。自由拖曳位置，不吸附螢幕邊緣。</summary>
 public class TopBarConfig
 {
     public Vector2 Position { get; set; } = new(400, 40);
-    public List<TopBarItem> Items { get; set; } = new();
 
-    /// <summary>顯示條件組。Guid.Empty = 永遠顯示。</summary>
-    public Guid ConditionSetId { get; set; }
+    /// <summary>預設空的：Newtonsoft 載入時會沿用預設的清單再往後加，先填好的話每次載入都會變兩倍。</summary>
+    public List<GearsetPin> GearsetPins { get; set; } = new();
+
+    /// <summary>情感動作自訂區的情感動作（Emote 的 row id）。null = 還沒設定過，載入時補上預設的幾個（見 ConfigStore.Normalize）。</summary>
+    public List<uint>? EmotePins { get; set; }
 }
 
 /// <summary>在角色選擇畫面看過的一個角色。</summary>
@@ -631,59 +302,6 @@ public class PluginLogConfig
     public List<string> ShowInChat { get; set; } = new();
 }
 
-/// <summary>游標提示圖示外面要不要有動畫。</summary>
-public enum CursorAnimation
-{
-    None,
-
-    /// <summary>外圈兩段頭粗尾細的弧線繞著轉，表示「正在運作」。</summary>
-    Ring
-}
-
-/// <summary>
-/// 一個游標提示：某個有狀態的項目（工具列按鈕或面板裡的自訂項目）停在某個狀態時，
-/// 在滑鼠旁顯示圖示。它自己沒有開關，只讀項目的狀態 — 項目是唯一的依據，兩邊不會對不上。
-/// 圖示另外挑，項目原本的圖示不一定適合縮小放在游標旁。
-/// </summary>
-public class CursorIndicator
-{
-    /// <summary>
-    /// 跟著哪個項目。設定檔裡的欄位名稱沿用最早只能選工具列按鈕時的 ButtonId，
-    /// 已經設好的游標提示才不會因為改名而失效。
-    /// </summary>
-    [JsonProperty("ButtonId")]
-    public Guid ItemId { get; set; }
-
-    /// <summary>項目停在這個狀態時顯示（從 0 算）。</summary>
-    public int StateIndex { get; set; } = 1;
-
-    public uint IconId { get; set; }
-
-    public CursorAnimation Animation { get; set; } = CursorAnimation.Ring;
-}
-
-/// <summary>游標提示。游標旁不適合放太多東西，所以最多兩個；外觀兩個共用。</summary>
-public class CursorConfig
-{
-    public const int MaxIndicators = 2;
-
-    /// <summary>預設空的，理由同 RoleColumns。</summary>
-    public List<CursorIndicator> Indicators { get; set; } = new();
-
-    /// <summary>圖示的直徑。外圈畫在它外面。</summary>
-    public float Size { get; set; } = 28f;
-
-    /// <summary>離游標尖端多遠，預設在右下方。</summary>
-    public Vector2 Offset { get; set; } = new(20f, 20f);
-
-    public float Opacity { get; set; } = 0.9f;
-
-    /// <summary>外圈每秒轉幾圈。</summary>
-    public float Speed { get; set; } = 0.8f;
-
-    /// <summary>按住滑鼠在遊戲畫面上（轉視角）時先藏起來，那時候遊戲游標也看不到。</summary>
-    public bool HideWhileDragging { get; set; } = true;
-}
 
 /// <summary>
 /// 具名色票與尺寸。所有繪製都從這裡拿值，不在各處寫死，
@@ -691,10 +309,6 @@ public class CursorConfig
 /// </summary>
 public class Theme
 {
-    // ── 編輯 ──
-    /// <summary>拖曳調整面板、分區大小時一格多少像素，寬高都對齊到它的倍數。1 = 不對齊。</summary>
-    public float SizeStep { get; set; } = 10f;
-
     // ── 底 ──
     public Vector4 BarBackground { get; set; } = new(0.07f, 0.08f, 0.10f, 0.60f);
     public Vector4 PanelBackground { get; set; } = new(0.07f, 0.08f, 0.10f, 0.92f);
@@ -716,13 +330,6 @@ public class Theme
     public Vector4 Accent { get; set; } = new(0.38f, 0.65f, 1f, 1f);
     public Vector4 Danger { get; set; } = new(1f, 0.48f, 0.45f, 1f);
     public Vector4 Positive { get; set; } = new(0.45f, 0.85f, 0.50f, 1f);
-
-    // ── 編輯模式 ──
-    /// <summary>編輯模式下分區的外框。</summary>
-    public Vector4 Outline { get; set; } = new(1f, 1f, 1f, 0.16f);
-
-    /// <summary>滑過、拖曳中、可放置時的外框與把手。</summary>
-    public Vector4 OutlineActive { get; set; } = new(1f, 1f, 1f, 0.55f);
 
     // ── 職能底色：坦克藍、治療綠、輸出紅、生產紫、採集金 ──
     public Vector4 RoleTank { get; set; } = new(0.25f, 0.42f, 0.78f, 0.35f);
@@ -761,10 +368,6 @@ public class Theme
     /// <summary>工具列按鈕與面板之間的透明橋接。</summary>
     [JsonIgnore]
     public float Bridge => Gap * 2;
-
-    /// <summary>編輯模式外框畫在內容外面多遠。</summary>
-    [JsonIgnore]
-    public float OutlineInset => Gap;
 
     public Vector4 RoleColor(JobRole role) => role switch
     {
