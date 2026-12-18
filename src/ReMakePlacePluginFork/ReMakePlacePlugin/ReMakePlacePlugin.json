@@ -1,0 +1,16 @@
+{
+  "Author": "ReMakePlace Maintainers",
+  "Name": "ReMakePlace Plugin",
+  "InternalName": "ReMakePlacePlugin",
+  "Description": "自動儲存及載入房屋的室內與室外配置，並可從 ReMakePlace 程式匯入／匯出配置。",
+  "RepoUrl": "https://github.com/cycleapple/ReMakePlacePlugin",
+  "Tags": [
+    "makeplace",
+    "housing",
+    "furniture",
+    "remakeplace",
+	"re-makeplace"
+  ],
+  "IconUrl": "https://raw.githubusercontent.com/ReMakePlace/Plugin/master/icon.png",
+  "Punchline": "自動儲存及載入房屋家具配置。"
+}
