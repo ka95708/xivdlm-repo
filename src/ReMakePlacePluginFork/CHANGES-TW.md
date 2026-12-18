@@ -18,7 +18,7 @@
 
 ## 修改紀錄
 
-### 7.3.4.1：不需佈置權限即可儲存（可以存別人的房子）、修正數個 bug
+### 7.3.4.101：不需佈置權限即可儲存（可以存別人的房子）、修正數個 bug
 
 - **儲存不再需要配置模式**：原本「儲存 / 另存新檔」要先進入家具配置模式，等於只有自己有佈置權限的房子才能存。
   家具資料本來就在客戶端，改成只要在房屋區域內就能存（`ConfigurationWindow.CheckModeForSave`）。
@@ -51,7 +51,7 @@ DALAMUD_HOME='C:\Users\how\AppData\Roaming\FFXIVSimpleLauncher\Dalamud\Injector\
 - `bin/ReMakePlacePlugin.dll`
 
 要透過 repo 發佈更新時，先調高 `ReMakePlacePlugin/ReMakePlacePlugin.csproj` 的 `<PluginVersion>`，插件管理器才會偵測到新版。
-版本號只能是最多四段的純數字。本 fork 的版本規則是 `7.3.4.N`：基於上游 7.3.4（= 7.3.4.0），`N` 是第幾次本地修改（`7.3.4.1`、`7.3.4.2`…）。
+版本號只能是最多四段的純數字。本 fork 的版本規則跟其他 fork 一樣是「上游版號＋兩位數本地序號」：上游是 7.3.4.0，最後一段 0 接序號會變成 `001`（= 1）看不出是 fork，所以改用 `7.3.4.1NN`，`NN` 是第幾次本地修改（`7.3.4.101`、`7.3.4.102`…），也比上游任何 7.3.4.x 小版都大。
 
 ## 待確認
 
