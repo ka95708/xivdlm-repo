@@ -1,6 +1,7 @@
 // Ported from mji-craftwork (https://github.com/ffxiv-cyou/ffxiv-island-sanctuary-craftwork), Apache License 2.0. Copyright (c) Jim Jiang and contributors.
 using System;
 using System.Collections.Generic;
+using System.Threading;
 
 namespace AetherKit.Game.Workshop;
 
@@ -29,7 +30,7 @@ public sealed class WorkshopSolverApi
     private readonly AdvancedSimplifySolver<BFSolver> daySolverDual;
     private readonly MildSolver weekSolverSingle;
     private readonly MildMultiSolver<AdvancedSimplifySolver<BFSolver>> weekSolverDual;
-    private readonly FavorSolver<MildSolver, BFSolver> weekSolverFavor;
+    private readonly FavorSolver<RefinedGSolver<MildSolver>, BFSolver> weekSolverFavor;
 
     /// <summary>
     /// 初始化（對應 init_api_v2）。
@@ -50,7 +51,7 @@ public sealed class WorkshopSolverApi
         daySolverDual = new AdvancedSimplifySolver<BFSolver>(new BFSolver());
         weekSolverSingle = new MildSolver();
         weekSolverDual = new MildMultiSolver<AdvancedSimplifySolver<BFSolver>>(new AdvancedSimplifySolver<BFSolver>(new BFSolver()));
-        weekSolverFavor = new FavorSolver<MildSolver, BFSolver>(new MildSolver(), new BFSolver());
+        weekSolverFavor = new FavorSolver<RefinedGSolver<MildSolver>, BFSolver>(new RefinedGSolver<MildSolver>(new MildSolver()), new BFSolver());
     }
 
     /// <summary>
@@ -225,8 +226,30 @@ public sealed class WorkshopSolverApi
     }
 
     /// <summary>
+    /// 對 <see cref="SolveWeekSingle"/> 的結果做整週局部改良（AetherKit 新增，見 <see cref="WeekRefiner"/>）。
+    /// 參數同 <see cref="SolveWeekSingle"/>；week 為要改良的整週結果。
+    /// </summary>
+    /// <returns>改良並重新模擬後的整週結果，格式同 <see cref="SolveWeekSingle"/>；整週收益不會低於輸入。</returns>
+    public Batch?[] RefineWeekSingle(CraftworkInfo state, byte level, byte[]? banList, byte time, bool withCost, DemandPattern[] pattern, Batch?[] week, CancellationToken token = default)
+    {
+        var ctx = new SolverCtx(repo, state, new SolveLimit(level, banList, time, withCost));
+        return WeekRefiner.RefineSingle(ctx, pattern, week, token);
+    }
+
+    /// <summary>
+    /// 對 <see cref="SolveWeekPart"/> 選出的最佳結果做整週局部改良（AetherKit 新增，見 <see cref="WeekRefiner"/>）。
+    /// 參數同 <see cref="SolveWeekPart"/>；week 為要改良的整週結果。
+    /// </summary>
+    /// <returns>改良並重新模擬後的整週結果，格式同 <see cref="SolveWeekPart"/> 的 Days；整週收益不會低於輸入。</returns>
+    public Batches?[] RefineWeekDual(CraftworkInfo state, byte level, byte[]? banList, byte time, bool withCost, DemandPattern[] pattern, Batches?[] week, CancellationToken token = default)
+    {
+        var ctx = new SolverCtx(repo, state, new SolveLimit(level, banList, time, withCost));
+        return WeekRefiner.RefineDual(ctx, pattern, week, token);
+    }
+
+    /// <summary>
     /// 求解整週並以 1 間工房安排貓耳小員委託（對應 solve_week_favor）。
-    /// 先以「Workers - 1」間工房用 Mild 解出整週，再逐日為最後 1 間工房挑選滿足委託的佇列。
+    /// 先以「Workers - 1」間工房用 Mild 解出整週（再經 <see cref="WeekRefiner"/> 局部改良），再逐日為最後 1 間工房挑選滿足委託的佇列。
     /// </summary>
     /// <param name="state">工房狀態：Workers = 工房總數（需 ≥ 2），MaxTension、Level 生效。</param>
     /// <param name="level">開拓等級。</param>

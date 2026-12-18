@@ -54,8 +54,9 @@ public sealed class MildSolver : IGSolver
                 }
             }
 
-            // 需求值（原版在這裡算了 info.tension 但沒有用到）
-            var solver = new SimplifySolver();
+            // 需求值
+            // 以剪枝的完整列舉求當天最佳（原版用 Simplify 啟發式，少數情況會漏掉更好的排法；取自 ffxiv-island-workshop-tw）
+            var solver = new BFSolver();
 
             var demand = Prediction.GetDemands(pat, (byte)(i + 1));
             var n = Math.Min(demand.Length, demandSub.Length);
@@ -63,7 +64,11 @@ public sealed class MildSolver : IGSolver
                 demand[k] = (sbyte)(demand[k] - demandSub[k]);
 
             // 計算最佳
-            var batch = solver.SolveBestFn(ctx, demand, 0, (ushort v, in Batch b) => (ushort)(v + tensionDelta[b.Seq - 1]));
+            // 以當天實際幹勁求解（原版誤用 ctx 裡的初始幹勁；修正取自 ffxiv-island-workshop-tw）
+            var dayInfo = ctx.Info;
+            dayInfo.Tension = tension;
+            var dayCtx = new SolverCtx(ctx.Repo, dayInfo, ctx.Limit);
+            var batch = solver.SolveBestSeqBonus(dayCtx, demand, 0, tensionDelta);
             current[i] = batch;
 
             seq[depth] = (byte)(i + 2);
@@ -108,49 +113,5 @@ public sealed class MildSolver : IGSolver
 
     /// <summary>計算一週的總收益。</summary>
     private static (Batch?[] Result, ushort Value, ushort Cost) CalcValue(SolverCtx ctx, DemandPattern[] pat, Batch?[] current, int begin, byte tension)
-    {
-        var result = new Batch?[6];
-        var info = ctx.Info;
-        info.Tension = tension;
-        ushort val = 0;
-        ushort cost = 0;
-
-        var demandSub = new sbyte[pat.Length];
-        Span<RecipeState> recipe = stackalloc RecipeState[6];
-
-        for (var i = begin; i < 6; i++)
-        {
-            var cur = current[i];
-            if (!cur.HasValue)
-            {
-                result[i] = null;
-                continue;
-            }
-
-            var batch = cur.Value;
-            // 需求變動
-            var demand = Prediction.GetDemands(pat, (byte)(i + 1));
-            for (var k = 0; k < batch.Seq; k++)
-            {
-                int id = batch.Steps[k];
-                recipe[k] = ctx.Repo.State(id, (sbyte)(demand[id] - demandSub[id]));
-            }
-
-            Batch nb;
-            (nb, info) = Simulator.SimulateBatchSeq(info, recipe[..batch.Seq]);
-
-            // 更新需求變動表
-            for (var k = 0; k < nb.Seq; k++)
-            {
-                int id = nb.Steps[k];
-                var produce = (sbyte)((k == 0 ? 1 : 2) * (sbyte)ctx.Info.Workers);
-                demandSub[id] = (sbyte)(demandSub[id] + produce);
-            }
-            result[i] = nb;
-            val = (ushort)(val + nb.Value);
-            cost = (ushort)(cost + nb.Cost);
-        }
-
-        return (result, val, cost);
-    }
+        => WeekSim.Single(ctx, pat, current, begin, tension);
 }

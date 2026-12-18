@@ -13,16 +13,7 @@ public class CraftworksConfig
     [JsonProperty(ObjectCreationHandling = ObjectCreationHandling.Replace)]
     public Dictionary<string, Dictionary<int, string>> Observations { get; set; } = new();
 
-    /// <summary>幹勁上限；0 = 照已完成的地標數自動算。</summary>
-    public int MaxGroove { get; set; }
-
-    /// <summary>工坊等級（1～5）；0 = 讀遊戲（取最低的那間）。</summary>
-    public int WorkshopLevel { get; set; }
-
-    /// <summary>工坊數量（1～4）；0 = 讀遊戲（蓋好的）。</summary>
-    public int Workshops { get; set; }
-
-    /// <summary>排班時把貓耳小員本週的需求做完。</summary>
+    /// <summary>排班時把貓耳小員的需求做完（本週與下週都適用）。</summary>
     public bool IncludeFavors { get; set; } = true;
 
     /// <summary>同一天最多幾種不同的隊列（1 = 所有工坊做一樣的；2 = 可以分兩種）。</summary>

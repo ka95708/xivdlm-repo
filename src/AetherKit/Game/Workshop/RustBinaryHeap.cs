@@ -22,6 +22,9 @@ internal sealed class RustBinaryHeap<T, TCmp>
 
     private bool Le(T a, T b) => cmp.Compare(a, b) <= 0;
 
+    /// <summary>Rust 的 peek：目前 Ord 最大的元素（呼叫前需確認不是空的）。</summary>
+    public T Peek() => data[0];
+
     public void Push(T item)
     {
         var oldLen = data.Count;

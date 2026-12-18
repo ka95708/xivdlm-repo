@@ -28,8 +28,16 @@ public sealed unsafe class HideOthers : IDisposable
     /// <summary>這一幀藏了的（每幀重用）。</summary>
     private readonly HashSet<nint> seen = new();
 
+    /// <summary>停用後在遊戲更新裡連續還原幾幀（Visibility 用 2 幀，多留一點餘裕）。</summary>
+    private const int RestoreFrameCount = 5;
+
+    private static readonly AetherKit.Core.FeatureLog Log = AetherKit.Core.FeatureLog.For("hide-others");
+
     private readonly int[] counts = new int[4];
     private bool running;
+
+    /// <summary>大於 0 = 停用了、正在還原，還剩幾幀。</summary>
+    private int restoreFrames;
 
     public HideOthers(Plugin plugin) => this.plugin = plugin;
 
@@ -40,26 +48,53 @@ public sealed unsafe class HideOthers : IDisposable
 
     public void Start()
     {
+        // 正在還原時又啟用：不用還原了，照常藏
+        restoreFrames = 0;
         if (running) return;
 
         running = true;
         Services.Framework.Update += OnUpdate;
+        Log.Write("開始隱藏");
     }
 
+    /// <summary>
+    /// 停用：不在這裡（管理視窗按下去的當下）直接還原，而是留在遊戲每幀的更新裡連續還原幾幀
+    /// （同 Visibility：只清一次，遊戲那一幀還沒更新到的人會一直不見）。
+    /// </summary>
     public void Stop()
+    {
+        if (!running || restoreFrames > 0) return;
+
+        restoreFrames = RestoreFrameCount;
+        Log.Write($"停用，還原 {hidden.Count} 個");
+    }
+
+    /// <summary>卸載：之後不會再有更新，只能當下還原。</summary>
+    public void Dispose()
     {
         if (!running) return;
 
         running = false;
+        restoreFrames = 0;
         Services.Framework.Update -= OnUpdate;
         ShowAll();
     }
 
-    public void Dispose() => Stop();
-
     private void OnUpdate(IFramework framework)
     {
         Array.Clear(counts);
+
+        if (restoreFrames > 0)
+        {
+            RestoreStep();
+            if (--restoreFrames > 0) return;
+
+            running = false;
+            Services.Framework.Update -= OnUpdate;
+            hidden.Clear();
+            Log.Write("還原完成");
+            return;
+        }
 
         var player = Services.Objects.LocalPlayer;
         if (player == null)
@@ -171,6 +206,22 @@ public sealed unsafe class HideOthers : IDisposable
 
         var obj = (CsGameObject*)address;
         obj->RenderFlags &= ~HiddenBits; // [改記憶體] 還原自己加的位元
+    }
+
+    /// <summary>
+    /// 還原的一幀：藏過、還在物件表裡同一個位址、而且位元還在的，拿掉自己加的位元。
+    /// 這幾幀都不忘掉 hidden，下一幀還沒回來的會再清一次。
+    /// </summary>
+    private void RestoreStep()
+    {
+        foreach (var obj in Services.Objects)
+        {
+            if (!hidden.TryGetValue(obj.Address, out var was) || was != obj.ObjectKind) continue;
+
+            var go = (CsGameObject*)obj.Address;
+            if ((go->RenderFlags & HiddenBits) != 0)
+                go->RenderFlags &= ~HiddenBits; // [改記憶體] 還原自己加的位元
+        }
     }
 
     /// <summary>把藏過、而且還在物件表裡同一個位址的東西叫回來。</summary>

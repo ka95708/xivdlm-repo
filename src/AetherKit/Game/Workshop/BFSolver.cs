@@ -5,7 +5,7 @@ namespace AetherKit.Game.Workshop;
 /// Brute Force 暴力搜尋。
 /// 對解空間做完整走訪，得到所有情況的收益，結果一定正確。
 /// </summary>
-public sealed class BFSolver : ISolverSingle, ISolverWithBatch
+public sealed partial class BFSolver : ISolverSingle, ISolverWithBatch
 {
     /// <inheritdoc/>
     public void SolveFn(SolverCtx ctx, sbyte[] demands, byte workers, BatchCallback cb)

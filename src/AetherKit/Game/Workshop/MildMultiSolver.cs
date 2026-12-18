@@ -129,12 +129,14 @@ public sealed class MildMultiSolver<S> : IGMultiSolver
         for (var k = 0; k < n; k++)
             demand[k] = (sbyte)(demand[k] - demandSub[k]);
 
-        var hash = FnvHash(tension, demand);
+        // 排序值還取決於 tensionDelta（由之後已排定的天數決定），原版的鍵只有（幹勁, 需求），
+        // 命中時會拿到在別種後續安排下算出的解；把 tensionDelta 也算進鍵
+        var hash = FnvHash(tension, demand, tensionDelta);
         if (!cache.TryGetValue(hash, out var batch))
         {
-            // 計算最佳
-            batch = solver.SolveBestFn(ctx, demand, info.Workers,
-                (ushort v, in Batches b) => (ushort)(v + tensionDelta[b.TensionAdd() / workers]));
+            // 計算最佳：以當天實際幹勁求解（原版誤用 ctx 裡的初始幹勁；修正取自 ffxiv-island-workshop-tw）
+            var dayCtx = new SolverCtx(ctx.Repo, info, ctx.Limit);
+            batch = solver.SolveBestBonus(dayCtx, demand, info.Workers, tensionDelta);
             cache[hash] = batch;
         }
 
@@ -144,62 +146,13 @@ public sealed class MildMultiSolver<S> : IGMultiSolver
 
     /// <summary>計算一週的總收益。</summary>
     private static (Batches?[] Result, ushort Value, ushort Cost) CalcValue(SolverCtx ctx, DemandPattern[] pat, Batches?[] current, int begin, byte tension)
-    {
-        var result = new Batches?[6];
-        var info = ctx.Info;
-        info.Tension = tension;
-        ushort val = 0;
-        ushort cost = 0;
-
-        var demandSub = new sbyte[pat.Length];
-        var recipes = new WorkerQueue[2];
-        var output = new WorkerBatch[2];
-
-        for (var i = begin; i < 6; i++)
-        {
-            var cur = current[i];
-            if (!cur.HasValue)
-            {
-                result[i] = null;
-                continue;
-            }
-
-            var batch = cur.Value;
-            // 需求變動
-            var demand = Prediction.GetDemands(pat, (byte)(i + 1));
-            for (var q = 0; q < 2; q++)
-            {
-                var wb = batch.Get(q);
-                var recipe = new RecipeQueue();
-                for (var k = 0; k < wb.Batch.Seq; k++)
-                {
-                    int id = wb.Batch.Steps[k];
-                    recipe[k] = ctx.Repo.State(id, (sbyte)(demand[id] - demandSub[id]));
-                }
-                recipes[q] = new WorkerQueue(wb.Workers, recipe);
-            }
-
-            info = Simulator.SimulateMultiBatch(info, recipes, output);
-
-            // 更新需求變動表
-            foreach (var wb in output)
-                wb.Batch.DemandSub(demandSub, (sbyte)wb.Workers);
-
-            batch.SetResult(output);
-
-            result[i] = batch;
-            val = (ushort)(val + batch.Value);
-            cost = (ushort)(cost + batch.Cost);
-        }
-
-        return (result, val, cost);
-    }
+        => WeekSim.Dual(ctx, pat, current, begin, tension);
 
     private const ulong InitialState = 0xcbf29ce484222325;
     private const ulong Prime = 0x100000001b3;
 
     /// <summary>FNV 雜湊（與原版相同：i8 以符號延伸轉 u64）。</summary>
-    internal static ulong FnvHash(byte tension, sbyte[] demands)
+    internal static ulong FnvHash(byte tension, sbyte[] demands, ushort[] tensionDelta)
     {
         unchecked
         {
@@ -207,6 +160,11 @@ public sealed class MildMultiSolver<S> : IGMultiSolver
             for (var i = 0; i < demands.Length; i++)
             {
                 hash ^= (ulong)(long)demands[i];
+                hash *= Prime;
+            }
+            for (var i = 0; i < tensionDelta.Length; i++)
+            {
+                hash ^= tensionDelta[i];
                 hash *= Prime;
             }
             return hash;

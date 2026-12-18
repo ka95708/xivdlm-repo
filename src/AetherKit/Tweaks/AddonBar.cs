@@ -29,6 +29,13 @@ public sealed unsafe class AddonBar
     {
         public readonly List<Entry> Buttons = new();
         public readonly List<(string Title, Action Draw)> Options = new();
+
+        /// <summary>這一幀要求遊戲視窗關掉時也留在原地（見 <see cref="Keep"/>）。</summary>
+        public bool Keep;
+
+        /// <summary>上次畫的位置與對齊點，遊戲視窗暫時關掉時沿用。</summary>
+        public Vector2? LastPos;
+        public Vector2 LastPivot;
     }
 
     private readonly Dictionary<string, Bar> bars = new();
@@ -39,6 +46,12 @@ public sealed unsafe class AddonBar
 
     /// <summary>在 addon 的「選項」選單裡加一段設定。</summary>
     public void Options(string addon, string title, Action draw) => BarOf(addon).Options.Add((title, draw));
+
+    /// <summary>
+    /// 這一幀遊戲視窗就算關著，也把按鈕列留在上次的位置（每幀都要登記）。
+    /// 給執行中會讓視窗一直關掉又打開的流程用，停止按鈕才不會跟著閃。
+    /// </summary>
+    public void Keep(string addon) => BarOf(addon).Keep = true;
 
     private Bar BarOf(string addon)
     {
@@ -53,6 +66,7 @@ public sealed unsafe class AddonBar
         {
             bar.Buttons.Clear();
             bar.Options.Clear();
+            bar.Keep = false;
         }
     }
 
@@ -63,17 +77,30 @@ public sealed unsafe class AddonBar
             if (bar.Buttons.Count == 0 && bar.Options.Count == 0) continue;
 
             var addon = Addons.Get(name);
-            if (addon == null || addon->RootNode == null) continue;
+            if (addon != null && addon->RootNode != null)
+            {
+                var width = addon->RootNode->Width * addon->Scale;
+                var height = addon->RootNode->Height * addon->Scale;
+                var barHeight = ImGui.GetFrameHeight() + ImGui.GetStyle().WindowPadding.Y * 2;
 
-            var width = addon->RootNode->Width * addon->Scale;
-            var height = addon->RootNode->Height * addon->Scale;
-            var barHeight = ImGui.GetFrameHeight() + ImGui.GetStyle().WindowPadding.Y * 2;
+                // 預設貼在標題列上方（右下角對齊遊戲視窗右上角）；上面放不下就貼在下緣
+                if (addon->Y - barHeight - 2 >= 0)
+                {
+                    bar.LastPos = new Vector2(addon->X + width, addon->Y - 2);
+                    bar.LastPivot = new Vector2(1, 1);
+                }
+                else
+                {
+                    bar.LastPos = new Vector2(addon->X + width, addon->Y + height + 2);
+                    bar.LastPivot = new Vector2(1, 0);
+                }
+            }
+            else if (!bar.Keep || bar.LastPos == null)
+            {
+                continue;
+            }
 
-            // 預設貼在標題列上方（右下角對齊遊戲視窗右上角）；上面放不下就貼在下緣
-            if (addon->Y - barHeight - 2 >= 0)
-                ImGuiHelpers.SetNextWindowPosRelativeMainViewport(new Vector2(addon->X + width, addon->Y - 2), ImGuiCond.Always, new Vector2(1, 1));
-            else
-                ImGuiHelpers.SetNextWindowPosRelativeMainViewport(new Vector2(addon->X + width, addon->Y + height + 2), ImGuiCond.Always, new Vector2(1, 0));
+            ImGuiHelpers.SetNextWindowPosRelativeMainViewport(bar.LastPos.Value, ImGuiCond.Always, bar.LastPivot);
 
             if (ImGui.Begin($"##aetherkit-bar-{name}", Flags))
                 DrawContent(name, bar);

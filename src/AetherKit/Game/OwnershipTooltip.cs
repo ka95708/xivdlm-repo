@@ -44,10 +44,7 @@ public sealed unsafe class OwnershipTooltip : IDisposable
 
     /// <summary>跟上面內容之間多空的距離，以及節點下方的留白。</summary>
     private const int Gap = 6;
-    private const int Padding = 4;
-
-    /// <summary>一行大約放幾個全形字，超過就換行（半形算半個）。</summary>
-    private const float LineWidth = 26;
+    private const int Padding = 8;
 
     /// <summary>一般的物品 ID 都比這小；HQ 加 1000000、收藏品加 500000，再大是任務道具。</summary>
     private const ulong CollectibleOffset = 500_000;
@@ -389,77 +386,68 @@ public sealed unsafe class OwnershipTooltip : IDisposable
     }
 
     /// <summary>
-    /// 「持有：背包 3・康楚薇 17（3天前）」，太長自己換行（文字節點不會自動折行）。
-    /// 沒有持有又不顯示時回傳 null。
+    /// 排法跟 PriceInsight 的市場價格一樣：標題一行，每個地方縮排各一行。
+    ///   持有：
+    ///     背包：3
+    ///     康楚薇：17 (3 天前)
+    /// 數字黃色、資料時間灰色；太久沒更新的整行灰色。沒有持有又不顯示時回傳 null。
     /// </summary>
     private ReadOnlySeString? Describe(List<OwnershipEntry> entries)
     {
         if (entries.Count == 0 && !Config.ShowWhenNone) return null;
 
         var builder = new SeStringBuilder();
-        builder.PushColorRgba(0xD4, 0xB9, 0x6A, 0xFF).Append("持有：").PopColor();
+        builder.Append("持有：");
 
         if (entries.Count == 0)
         {
-            PushStale(builder).Append("沒有").PopColor();
+            PushGray(builder).Append("沒有").PopColor();
             return builder.ToReadOnlySeString();
         }
 
         var now = DateTime.UtcNow;
-        var width = Width("持有：");
 
-        for (var i = 0; i < entries.Count; i++)
+        foreach (var entry in entries)
         {
-            var entry = entries[i];
-            var text = Format(entry, now);
-
-            if (i > 0)
-            {
-                if (width + Width("・" + text) > LineWidth)
-                {
-                    builder.AppendNewLine();
-                    width = 0;
-                }
-                else
-                {
-                    builder.Append("・");
-                    width += Width("・");
-                }
-            }
+            builder.AppendNewLine();
 
             var stale = entry.Seen is { } seen && (now - seen).TotalDays >= Config.StaleDays;
-            if (stale) PushStale(builder);
-            builder.Append(text);
-            if (stale) builder.PopColor();
+            if (stale) PushGray(builder);
 
-            width += Width(text);
+            builder.Append(Indent + entry.Label + "：");
+
+            if (!stale) PushNumber(builder);
+            builder.Append(entry.Total.ToString());
+            if (entry.Hq > 0)
+                builder.Append(entry.Normal > 0 ? " (HQ " + entry.Hq + ")" : " (HQ)");
+            if (!stale) builder.PopColor();
+
+            if (Config.ShowAge && entry.Seen is { } time)
+            {
+                if (!stale) PushGray(builder);
+                builder.Append(" (" + Age(now - time) + ")");
+                if (!stale) builder.PopColor();
+            }
+
+            if (stale) builder.PopColor();
         }
 
         return builder.ToReadOnlySeString();
     }
 
-    private string Format(OwnershipEntry entry, DateTime now)
-    {
-        var text = entry.Label + " " + entry.Total;
-
-        if (entry.Hq > 0)
-            text += entry.Normal > 0 ? "（HQ " + entry.Hq + "）" : "（HQ）";
-
-        if (Config.ShowAge && entry.Seen is { } time)
-            text += "（" + Age(now - time) + "）";
-
-        return text;
-    }
-
-    private static float Width(string text) => text.Sum(c => c < 0x2E80 ? 0.5f : 1f);
+    /// <summary>每一行前面的縮排，跟 PriceInsight 差不多寬。</summary>
+    private const string Indent = "  ";
 
     public static string Age(TimeSpan age) =>
         age.TotalMinutes < 1 ? "剛剛" :
-        age.TotalHours < 1 ? $"{(int)age.TotalMinutes}分鐘前" :
-        age.TotalDays < 1 ? $"{(int)age.TotalHours}小時前" :
-        $"{(int)age.TotalDays}天前";
+        age.TotalHours < 1 ? $"{(int)age.TotalMinutes} 分鐘前" :
+        age.TotalDays < 1 ? $"{(int)age.TotalHours} 小時前" :
+        $"{(int)age.TotalDays} 天前";
 
-    private static SeStringBuilder PushStale(SeStringBuilder builder) => builder.PushColorRgba(0x8C, 0x8C, 0x8C, 0xFF);
+    private static SeStringBuilder PushGray(SeStringBuilder builder) => builder.PushColorRgba(0x8C, 0x8C, 0x8C, 0xFF);
+
+    /// <summary>數字的黃色，接近 PriceInsight 價格的顏色。</summary>
+    private static SeStringBuilder PushNumber(SeStringBuilder builder) => builder.PushColorRgba(0xF0, 0xC8, 0x5A, 0xFF);
 
     public void Dispose() => Stop();
 }

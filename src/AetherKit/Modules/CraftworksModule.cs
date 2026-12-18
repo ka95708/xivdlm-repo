@@ -77,9 +77,6 @@ public sealed partial class CraftworksModule : IModule
         to.Craftworks = new CraftworksConfig
         {
             Observations = to.Craftworks.Observations,
-            MaxGroove = f.MaxGroove,
-            WorkshopLevel = f.WorkshopLevel,
-            Workshops = f.Workshops,
             IncludeFavors = f.IncludeFavors,
             QueueKinds = f.QueueKinds,
             GranaryButton = f.GranaryButton,
@@ -159,55 +156,26 @@ public sealed partial class CraftworksModule : IModule
             return;
         }
 
-        var recorded = WeekObservations(s.WeekKey).Keys.Select(d => d + 1).ToList();
         ModuleUi.Status(applier.Running || applier.Status.Length > 0 ? applier.Status : $"本週第 {s.Day + 1} 天");
-        ModuleUi.Detail("幹勁", $"{s.Groove} / {MaxGroove(s)}");
-        ModuleUi.Detail("工坊", $"{Workshops(s)} 間，等級 {WorkshopLevel(s)}");
-        ModuleUi.Detail("已記錄供需", recorded.Count == 0 ? "還沒有（在島上打開排班表就會記）" : $"第 {string.Join("、", recorded)} 天");
     }
 
     public IEnumerable<ModuleTab> SettingsTabs
     {
         get
         {
-            yield return new ModuleTab("設定", DrawSettings);
-            yield return new ModuleTab("需求與趨勢", DrawDemand);
             yield return new ModuleTab("排班", DrawPlan);
+            yield return new ModuleTab("無人島資料", DrawIslandData);
+            yield return new ModuleTab("設定", DrawSettings);
         }
     }
 
-    private int MaxGroove(Craftworks.Snapshot s) => Config.MaxGroove > 0 ? Config.MaxGroove : s.MaxGroove;
-    private int Workshops(Craftworks.Snapshot s) => Config.Workshops > 0 ? Config.Workshops : s.Workshops;
-    private int WorkshopLevel(Craftworks.Snapshot s) => Config.WorkshopLevel > 0 ? Config.WorkshopLevel : s.WorkshopLevel;
+    // 工房數量、等級、幹勁上限一律讀遊戲
+    private static int MaxGroove(Craftworks.Snapshot s) => s.MaxGroove;
+    private static int Workshops(Craftworks.Snapshot s) => s.Workshops;
+    private static int WorkshopLevel(Craftworks.Snapshot s) => s.WorkshopLevel;
 
     private void DrawSettings()
     {
-        ModuleUi.Section("開拓工房");
-        ModuleUi.Note("0 = 讀遊戲（在無人島時才讀得到）。跟遊戲不一樣時再自己填。");
-
-        IntSetting("幹勁上限", Config.MaxGroove, 0, 45, v => Config.MaxGroove = v, snapshot?.MaxGroove);
-        IntSetting("工坊數量", Config.Workshops, 0, 4, v => Config.Workshops = v, snapshot?.Workshops);
-        IntSetting("工坊等級", Config.WorkshopLevel, 0, 5, v => Config.WorkshopLevel = v, snapshot?.WorkshopLevel);
-
-        ModuleUi.Section("工房排班");
-
-        var favors = Config.IncludeFavors;
-        if (ImGui.Checkbox("把貓耳小員本週的需求排進去", ref favors))
-        {
-            Config.IncludeFavors = favors;
-            plugin.Save();
-        }
-
-        var kinds = Config.QueueKinds;
-        ImGui.SetNextItemWidth(120);
-        if (ImGui.SliderInt("同一天最多幾種隊列", ref kinds, 1, 2))
-        {
-            Config.QueueKinds = Math.Clamp(kinds, 1, 2);
-            plugin.Save();
-        }
-
-        ModuleUi.Note("1 = 每間工坊做一樣的（算得快）；2 = 可以分成兩種隊列（例如 3 間做一種、1 間做另一種），收益通常高一點、算比較久。");
-
         ModuleUi.Section("開拓穀倉");
 
         var granary = Config.GranaryButton;
@@ -218,34 +186,15 @@ public sealed partial class CraftworksModule : IModule
         }
 
         ModuleUi.Note("按一下：兩個穀倉能領的先領（會超過 999 的不領），再派去稀有資源庫存最少的兩個地點、補滿 7 天（青船幣不夠就派付得起的天數）。");
-
-        ModuleUi.Section("算法");
-        ModuleUi.Note("排班算法移植自 island.ffxiv.cyou（mji-craftwork，Apache License 2.0）。");
     }
 
-    private void IntSetting(string label, int value, int min, int max, Action<int> set, int? game)
-    {
-        ImGui.SetNextItemWidth(120);
-        if (ImGui.InputInt(label, ref value))
-        {
-            set(Math.Clamp(value, min, max));
-            plugin.Save();
-        }
-
-        if (game is { } g)
-        {
-            ImGui.SameLine();
-            ImGui.TextDisabled($"（遊戲：{g}）");
-        }
-    }
-
-    // ── 需求與趨勢 ───────────────────────────────────────────
+    // ── 無人島資料（唯讀，從遊戲讀） ─────────────────────────
 
     private static readonly string[] SupplyNames = { "嚴重不足", "不足", "充足", "過剩", "嚴重過剩" };
     private static readonly string[] ShiftNames = { "大幅增加", "增加", "不變", "減少", "大幅減少" };
     private static readonly string[] PopularityNames = { "未知", "人氣火爆", "略受矚目", "普普通通", "無人問津" };
 
-    private void DrawDemand()
+    private void DrawIslandData()
     {
         if (snapshot is not { } s)
         {
@@ -254,6 +203,13 @@ public sealed partial class CraftworksModule : IModule
         }
 
         var observed = WeekObservations(s.WeekKey);
+
+        ModuleUi.Section("開拓工房");
+        ModuleUi.Detail("工房", $"{Workshops(s)} 間，等級 {WorkshopLevel(s)}");
+        ModuleUi.Detail("幹勁", $"{s.Groove} / {MaxGroove(s)}");
+        ModuleUi.Detail("已記錄供需", observed.Count == 0 ? "還沒有（在島上打開排班表就會記）" : $"第 {string.Join("、", observed.Keys.Select(d => d + 1))} 天");
+
+        ModuleUi.Section("需求與趨勢");
         ModuleUi.Note("供給、需求變動是今天的；「走勢」用本週記到的幾天推算（第 1～4 天記越多越準）。點表頭可以排序。");
 
         const ImGuiTableFlags flags = ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.RowBg | ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.Sortable;

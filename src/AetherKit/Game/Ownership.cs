@@ -83,7 +83,7 @@ public sealed unsafe class Ownership
         if (active != null && IsLoaded(inventory, InventoryType.RetainerPage1))
             MarkSeen(SeenKey("retainer", active->RetainerId), now);
 
-        if (IsLoaded(inventory, InventoryType.SaddleBag1))
+        if (SaddleBagLive(inventory))
             MarkSeen(SeenKey("saddlebag", character), now);
 
         var mirage = MirageManager.Instance();
@@ -106,8 +106,30 @@ public sealed unsafe class Ownership
         return container != null && container->IsLoaded;
     }
 
-    /// <summary>itemId 是不含 HQ 偏移的原始 ID。</summary>
-    public List<OwnershipEntry> Find(uint itemId)
+    /// <summary>
+    /// 鞍囊的即時資料能不能用。關掉鞍囊後容器還是標成已載入，但裡面清空了，
+    /// 只看 IsLoaded 會讀到 0 個、也不會退回快取 — 所以還要裡面真的有東西。
+    /// （鞍囊整個是空的時快取也是空的，退回快取結果一樣。）
+    /// </summary>
+    private static bool SaddleBagLive(InventoryManager* inventory)
+    {
+        foreach (var type in SaddleBags)
+        {
+            var container = inventory->GetInventoryContainer(type);
+            if (container == null || !container->IsLoaded) continue;
+
+            for (var i = 0; i < container->Size; i++)
+            {
+                var slot = container->GetInventorySlot(i);
+                if (slot != null && slot->ItemId != 0) return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>itemId 是不含 HQ 偏移的原始 ID。includeDresser = false 時不列投影台。</summary>
+    public List<OwnershipEntry> Find(uint itemId, bool includeDresser = true)
     {
         var result = new List<OwnershipEntry>();
         var inventory = InventoryManager.Instance();
@@ -124,7 +146,7 @@ public sealed unsafe class Ownership
         var finder = ItemFinderModule.Instance();
 
         // 鞍囊開著就讀即時的，不然讀快取
-        if (IsLoaded(inventory, InventoryType.SaddleBag1))
+        if (SaddleBagLive(inventory))
         {
             Add(result, "鞍囊", Sum(inventory, SaddleBags, itemId, false), Sum(inventory, SaddleBags, itemId, true), null);
         }
@@ -135,7 +157,8 @@ public sealed unsafe class Ownership
             Add(result, "鞍囊", nq + pnq, hq + phq, Seen(SeenKey("saddlebag", character)));
         }
 
-        AddDresser(result, finder, itemId, character);
+        if (includeDresser)
+            AddDresser(result, finder, itemId, character);
         AddCabinet(result, itemId);
 
         if (finder != null)
@@ -166,14 +189,48 @@ public sealed unsafe class Ownership
             return;
         }
 
-        int nq = 0, hq = 0;
+        int nq = 0, hq = 0, inSets = 0;
+        setsOf ??= BuildSetsOf();
+        setsOf.TryGetValue(itemId, out var sets);
+
         foreach (var id in ids)
         {
             if (id == itemId) nq++;
             else if (id == itemId + HqOffset) hq++;
+            else if (sets != null && id != 0 && sets.Contains(id % HqOffset)) inSets++;
         }
 
         Add(result, "投影台", nq, hq, seen);
+
+        // 組成套裝存進去的，投影台裡只記套裝本身，部件要從套裝反查
+        Add(result, "投影台（套裝）", inSets, 0, seen);
+    }
+
+    /// <summary>部件 → 含有它的套裝（MirageStoreSetItem 表，列編號就是套裝的物品編號）。</summary>
+    private static Dictionary<uint, HashSet<uint>>? setsOf;
+
+    private static Dictionary<uint, HashSet<uint>> BuildSetsOf()
+    {
+        var map = new Dictionary<uint, HashSet<uint>>();
+
+        foreach (var row in Services.Data.GetExcelSheet<MirageStoreSetItem>())
+        {
+            foreach (var piece in new[]
+                     {
+                         row.MainHand.RowId, row.OffHand.RowId, row.Head.RowId, row.Body.RowId, row.Hands.RowId,
+                         row.Legs.RowId, row.Feet.RowId, row.Earrings.RowId, row.Necklace.RowId, row.Bracelets.RowId,
+                         row.Ring.RowId,
+                     })
+            {
+                if (piece <= 1) continue;
+
+                if (!map.TryGetValue(piece, out var sets))
+                    map[piece] = sets = new HashSet<uint>();
+                sets.Add(row.RowId);
+            }
+        }
+
+        return map;
     }
 
     /// <summary>收藏櫃只記有沒有收，沒有數量。收藏櫃的資料要在這次登入打開過才讀得到。</summary>

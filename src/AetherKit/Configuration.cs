@@ -101,6 +101,8 @@ public class Configuration : IPluginConfiguration
 
     public CraftworksConfig Craftworks { get; set; } = new();
 
+    public EurekaTrackerConfig EurekaTracker { get; set; } = new();
+
     public CoreConfig Core { get; set; } = new();
 
     public TweaksConfig Tweaks { get; set; } = new();

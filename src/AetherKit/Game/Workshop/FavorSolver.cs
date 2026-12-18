@@ -28,13 +28,10 @@ public sealed class FavorSolver<G, S> : IGFavorSolver
         var result = gsolver.Solve(ctx, pat);
         var workers = ctx.Info.Workers;
 
-        // 預先計算需求變動值
+        // 需求變動值只累計「前幾天」的產量：第 i 天的需求 = 模式需求 − 第 0..i-1 天已出貨的數量。
+        //（原版先把整週主佇列的產量「加」到需求上：方向相反，也把當天與之後的產量算進去了）
         var demandsSub = new sbyte[pat.Length];
-        foreach (var batch in result)
-        {
-            if (batch.HasValue)
-                batch.Value.DemandSub(demandsSub, (sbyte)workers);
-        }
+        byte tension = 0;
 
         var baseResult = new Batches?[6];
         for (var i = 0; i < 6; i++)
@@ -53,16 +50,18 @@ public sealed class FavorSolver<G, S> : IGFavorSolver
                 continue;
             var item = baseResult[i]!.Value;
 
-            // 當日需求（原版為加上變動值）
+            // 當日需求與開工時的幹勁
             var demands = Prediction.GetDemands(pat, (byte)(i + 1));
             for (var k = 0; k < demands.Length; k++)
-                demands[k] = (sbyte)(demands[k] + demandsSub[k]);
+                demands[k] = (sbyte)(demands[k] - demandsSub[k]);
+            ctx.Info.Tension = tension;
 
             var set = new[] { new PresetQueue(item.First.Workers, item.First.Batch.Steps) };
             var best = solver.SolveFavorBest(ctx, set, demands, 1, favors.ToFavors());
             item.SetSecondResult(best.Batch, 1);
-            // 更新需求變動表
-            item.Second.Batch.DemandSub(demandsSub, 1);
+            // 更新需求變動表與幹勁（當天兩種佇列都算進去）
+            item.ProduceAdd(demandsSub);
+            tension = (byte)(tension + item.TensionAdd());
             // 更新貓票表
             favors.AddSeq(item.Second.Batch, item.Second.Workers);
             baseResult[i] = item;

@@ -62,6 +62,15 @@ public interface ISolverSingle
 {
     /// <summary>列舉所有解。workers 為 0 時沿用 ctx.Info.Workers。</summary>
     void SolveFn(SolverCtx ctx, sbyte[] demands, byte workers, BatchCallback cb);
+
+    /// <summary>可被覆寫的加速版 SolveBest（預設即原始實作）。</summary>
+    Batch BestFast(SolverCtx ctx, sbyte[] demands, byte workers) => this.SolveBest(ctx, demands, workers);
+
+    /// <summary>
+    /// 可被覆寫的加速版列舉：允許略過「價值 × maxFactor」必定低於 threshold 的解（預設不略過）。
+    /// </summary>
+    void EnumThreshold(SolverCtx ctx, sbyte[] demands, byte workers, ushort threshold, float maxFactor, BatchCallback cb)
+        => SolveFn(ctx, demands, workers, cb);
 }
 
 /// <summary>ISolverSingle 的預設方法。</summary>

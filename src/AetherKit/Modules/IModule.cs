@@ -67,6 +67,12 @@ public interface IModule : IDisposable
     /// </summary>
     bool OffByDefault => false;
 
+    /// <summary>
+    /// 每次載入插件（開遊戲）都是關著的，要用時才在管理視窗打開；這次開著不會記到下次。
+    /// 給要連外部網站這類、不用的時候不該一直開著的模組用。
+    /// </summary>
+    bool OffAtStartup => false;
+
     /// <summary>模組頁的分頁。只在啟用時出現。</summary>
     IEnumerable<ModuleTab> SettingsTabs => Array.Empty<ModuleTab>();
 

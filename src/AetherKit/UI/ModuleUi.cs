@@ -83,6 +83,9 @@ public static class ModuleUi
         }
     }
 
+    /// <summary>接在相依插件下面的警告（黃字）：開始前要先處理、但不是插件的狀況（例如還沒切到收穫模式）。</summary>
+    public static void Warning(string text) => ImGui.TextColored(Yellow, text);
+
     /// <summary>設定分頁裡的一段標題。</summary>
     public static void Section(string title) => Paint.SettingsHeading(title);
 

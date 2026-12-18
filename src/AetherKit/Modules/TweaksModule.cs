@@ -32,6 +32,7 @@ public sealed class TweaksModule : IModule
         {
             new Desynthesis(),
             new AetherialReduction(),
+            new AutoAppraise(),
             new Materialize(),
             new CollectableExchange(),
             new AutoRequestHandin(),
@@ -57,6 +58,7 @@ public sealed class TweaksModule : IModule
             new AutoOpenCommend(),
             new AutoLockHotbar(),
             new CameraMaxDistance(),
+            new StickyShout(),
             new AlwaysYes(),
             new GlamourNameTooltip(),
             new LootWindowMarks(),

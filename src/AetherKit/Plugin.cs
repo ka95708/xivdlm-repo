@@ -50,6 +50,8 @@ public sealed class Plugin : IDalamudPlugin
 
     public CraftworksModule Craftworks { get; }
 
+    public EurekaTrackerModule Eureka { get; }
+
     /// <summary>所有功能共用的底層能力（對話推進、自動確認、修理、操作鎖……）。</summary>
     public CoreServices Core { get; }
 
@@ -105,7 +107,8 @@ public sealed class Plugin : IDalamudPlugin
             Retainers = new RetainerWorkModule(this),
             HideOthers = new HideOthersModule(this),
             Craftworks = new CraftworksModule(this),
-            new CurrencyDisplayModule(this)
+            new CurrencyDisplayModule(this),
+            Eureka = new EurekaTrackerModule(this)
         };
 
         foreach (var module in Modules)
@@ -120,7 +123,8 @@ public sealed class Plugin : IDalamudPlugin
 
         Services.Commands.AddHandler(MainCommand, new CommandInfo(OnCommand)
         {
-            HelpMessage = "開啟 AetherKit 設定視窗。／aetherkit edit 切換工具列的編輯模式，／aetherkit log 開啟插件訊息紀錄，／aetherkit fate 開始或停止自動Fate，／aetherkit vault 開始或停止青魔教皇，／aetherkit leve 開始或停止高山茶理符，／aetherkit island 開始或停止無人島採集，／aetherkit hide [on|off] 啟用或停用隱藏其他人，／aetherkit repair 修理裝備，／aetherkit tweak 名稱 [on|off] 開關小功能，／aetherkit module 模組 [on|off] 啟用或停用模組，／aetherkit core 能力 [on|off] 讓核心能力（例如 talk、cutscene）一直開著。"
+            // 插件安裝器和 /xlhelp 會顯示這句，只寫一句；子指令寫在各模組頁的「指令：」
+            HelpMessage = "開啟 AetherKit 設定視窗。"
         });
         Services.Commands.AddHandler(ShortCommand, new CommandInfo(OnCommand)
         {
@@ -157,12 +161,18 @@ public sealed class Plugin : IDalamudPlugin
         Save();
     }
 
-    /// <summary>載入時要不要開：不能關的一律開；預設關著的看有沒有被打開過；其他看有沒有被關掉過。</summary>
-    private bool WantsEnabled(IModule module) =>
-        !module.CanDisable
-        || (module.OffByDefault
+    /// <summary>
+    /// 載入時要不要開：不能關的一律開；每次載入都關著的不開；預設關著的看有沒有被打開過；其他看有沒有被關掉過。
+    /// </summary>
+    private bool WantsEnabled(IModule module)
+    {
+        if (!module.CanDisable) return true;
+        if (module.OffAtStartup) return false;
+
+        return module.OffByDefault
             ? Config.EnabledModules.Contains(module.Id)
-            : !Config.DisabledModules.Contains(module.Id));
+            : !Config.DisabledModules.Contains(module.Id);
+    }
 
     private void EnableModule(IModule module)
     {

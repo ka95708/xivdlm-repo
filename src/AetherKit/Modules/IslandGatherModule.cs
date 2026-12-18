@@ -98,12 +98,16 @@ public sealed class IslandGatherModule : IModule
         if (Runner.TargetsReached(out var detail) || detail.Length > 0)
             ModuleUi.Detail("目標", detail);
 
-        ModuleUi.Detail("用法", $"在無人島切到「{IslandGather.GatherModeName}」模式再按開始；路線在「路線」分頁先看");
+        ModuleUi.Detail("用法", "在無人島按開始；路線在「路線」分頁先看");
         ModuleUi.Dependencies(new[]
         {
             new ModuleUi.Dependency("vnavmesh", "走路、飛行", ModuleUi.DependencyLevel.Required,
                 Services.PluginInterface.InstalledPlugins.Any(p => p.IsLoaded && p.InternalName == "vnavmesh"))
         });
+
+        // 模式要自己切：不在無人島時看不出來，只在島上而且不是收穫模式時提醒
+        if (IslandGather.OnIsland && !IslandGather.InGatherMode)
+            ModuleUi.Warning($"還沒切到「{IslandGather.GatherModeName}」模式：切好再按開始（執行中會原地等你切）");
     }
 
     public IEnumerable<ModuleTab> SettingsTabs

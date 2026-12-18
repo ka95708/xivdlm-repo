@@ -36,6 +36,8 @@ public sealed partial class CraftworksModule
     private Task? solving;
     private CancellationTokenSource? cancel;
     private volatile string solveStatus = string.Empty;
+    /// <summary>上次求解時局部改良多賺的整週收益（只在背景求解執行緒寫入）。</summary>
+    private int refineGain;
 
     // ── 走勢 ─────────────────────────────────────────────────
 
@@ -69,6 +71,13 @@ public sealed partial class CraftworksModule
 
     private void DrawPlan()
     {
+        DrawPlanBody();
+        ImGui.Spacing();
+        DrawAlgorithmCredit();
+    }
+
+    private void DrawPlanBody()
+    {
         if (snapshot is not { } s)
         {
             ModuleUi.Note("在無人島上才讀得到資料。");
@@ -81,6 +90,26 @@ public sealed partial class CraftworksModule
         if (ImGui.RadioButton("本週", planWeek == 0)) planWeek = 0;
         ImGui.SameLine();
         if (ImGui.RadioButton("下週", planWeek == 1)) planWeek = 1;
+
+        var favors = Config.IncludeFavors;
+        if (ImGui.Checkbox("含貓耳小員", ref favors))
+        {
+            Config.IncludeFavors = favors;
+            plugin.Save();
+        }
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("把貓耳小員要的產品排進去（本週和下週都適用）；只有 1 間工坊時不排。");
+
+        ImGui.SameLine();
+        var kinds = Config.QueueKinds;
+        ImGui.SetNextItemWidth(120);
+        if (ImGui.SliderInt("同一天最多幾種隊列", ref kinds, 1, 2))
+        {
+            Config.QueueKinds = Math.Clamp(kinds, 1, 2);
+            plugin.Save();
+        }
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("1 = 每間工坊做一樣的；2 = 可以分成兩種隊列（例如 3 間做一種、1 間做另一種），收益通常高一點、算比較久。");
         ImGui.EndDisabled();
 
         var observed = WeekObservations(s.WeekKey);
@@ -188,6 +217,9 @@ public sealed partial class CraftworksModule
         ImGui.TextDisabled($"計算時間：{p.At:HH:mm}");
     }
 
+    private static void DrawAlgorithmCredit()
+        => ModuleUi.Note("排班算法移植自 island.ffxiv.cyou（mji-craftwork，Apache License 2.0）；剪枝加速取自 ffxiv-island-workshop-tw（Apache License 2.0）。");
+
     private static void Text(string text, bool dim)
     {
         if (dim) ImGui.TextDisabled(text);
@@ -209,11 +241,13 @@ public sealed partial class CraftworksModule
             try
             {
                 var started = DateTime.Now;
+                refineGain = 0;
                 var result = Solve(input, token);
                 if (result == null) return;
 
                 plans[input.Week] = result;
-                solveStatus = $"算好了（{(DateTime.Now - started).TotalSeconds:0} 秒）";
+                var gain = refineGain > 0 ? $"，局部改良 +{refineGain}" : string.Empty;
+                solveStatus = $"算好了（{(DateTime.Now - started).TotalSeconds:0} 秒{gain}）";
                 log.Write($"排班 {solveStatus}：" + string.Join(" ／ ", result.Days.Select((d, i) =>
                     d.Rest ? $"{Craftworks.DayLabel(d.Cycle)} 休息" : $"{Craftworks.DayLabel(d.Cycle)} {result.Values[i]}")));
             }
@@ -300,24 +334,48 @@ public sealed partial class CraftworksModule
         }
         else if (input.QueueKinds >= 2 && workers > 1)
         {
-            api.SolverClearCache();
+            // 30 個分塊依序切成連續區塊，平行計算；每條執行緒用自己的求解器（各自的快取）。
+            // 保留一個核心給遊戲。快取鍵已涵蓋所有影響結果的輸入，所以平行與否結果相同。
+            const int total = WorkshopSolverApi.WeekPartCount;
+            var threads = Math.Clamp(Environment.ProcessorCount - 1, 1, total);
+            var results = new (Batches?[] Days, ushort Value)[total];
+            var done = 0;
+            solveStatus = $"計算中 0/{total}…";
+            Parallel.For(0, threads, new ParallelOptions { MaxDegreeOfParallelism = threads, CancellationToken = token }, w =>
+            {
+                var worker = new WorkshopSolverApi(input.Recipes, input.Popularity);
+                worker.SetPattern(input.PopularityRow);
+                for (var part = total * w / threads; part < total * (w + 1) / threads; part++)
+                {
+                    token.ThrowIfCancellationRequested();
+                    results[part] = worker.SolveWeekPart(input.Info, MaxRecipeLevel, input.Banned, HoursPerDay, false, input.Patterns, part);
+                    solveStatus = $"計算中 {Interlocked.Increment(ref done)}/{total}…";
+                }
+            });
+
+            // 與依序計算相同：取收益最高者，同分取編號最小的分塊
             days = new Batches?[6];
             var best = -1;
-            for (var part = 0; part < WorkshopSolverApi.WeekPartCount; part++)
+            foreach (var (result, value) in results)
             {
-                token.ThrowIfCancellationRequested();
-                solveStatus = $"計算中 {part + 1}/{WorkshopSolverApi.WeekPartCount}…";
-
-                var (result, value) = api.SolveWeekPart(input.Info, MaxRecipeLevel, input.Banned, HoursPerDay, false, input.Patterns, part);
                 if (value <= best) continue;
                 best = value;
                 days = result;
             }
+
+            solveStatus = "局部改良中…";
+            var refined = api.RefineWeekDual(input.Info, MaxRecipeLevel, input.Banned, HoursPerDay, false, input.Patterns, days, token);
+            refineGain = WeekValue(refined) - WeekValue(days);
+            days = refined;
         }
         else
         {
             solveStatus = "計算中…";
-            days = api.SolveWeekSingle(input.Info, MaxRecipeLevel, input.Banned, HoursPerDay, false, input.Patterns)
+            var single = api.SolveWeekSingle(input.Info, MaxRecipeLevel, input.Banned, HoursPerDay, false, input.Patterns);
+            solveStatus = "局部改良中…";
+            var refined = api.RefineWeekSingle(input.Info, MaxRecipeLevel, input.Banned, HoursPerDay, false, input.Patterns, single, token);
+            refineGain = (WeekValue(refined) - WeekValue(single)) * workers;
+            days = refined
                 .Select(b => b is { } batch ? new Batches { First = new WorkerBatch { Workers = workers, Batch = batch }, Value = (ushort)(batch.Value * workers) } : (Batches?)null)
                 .ToArray();
         }
@@ -347,6 +405,10 @@ public sealed partial class CraftworksModule
 
         return new PlanResult(input.WeekKey, dayPlans.ToArray(), values.ToArray(), DateTime.Now);
     }
+
+    private static int WeekValue(Batches?[] days) => days.Sum(d => d?.Value ?? 0);
+
+    private static int WeekValue(Batch?[] days) => days.Sum(d => d?.Value ?? 0);
 
     private static void AddQueues(List<IReadOnlyList<uint>> queues, WorkerBatch group)
     {

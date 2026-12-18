@@ -138,6 +138,16 @@ public interface ISolverDual
 {
     /// <summary>列舉解。workers：工房總數。</summary>
     void SolveFn(SolverCtx ctx, sbyte[] demands, byte workers, BatchesCallback cb);
+
+    /// <summary>
+    /// 唯一最佳解，排序值 = 收益 + bonus[幹勁增加量 / 工房數]（整週求解用）。
+    /// 預設即 SolveBestFn；<see cref="AdvancedSimplifySolver{U}"/> 以剪枝加速。
+    /// </summary>
+    Batches SolveBestBonus(SolverCtx ctx, sbyte[] demands, byte workers, ushort[] bonus)
+    {
+        var w = ctx.Info.Workers;
+        return this.SolveBestFn(ctx, demands, workers, (ushort v, in Batches b) => (ushort)(v + bonus[b.TensionAdd() / w]));
+    }
 }
 
 /// <summary>ISolverDual 的預設方法。</summary>

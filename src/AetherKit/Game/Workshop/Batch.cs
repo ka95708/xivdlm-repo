@@ -101,6 +101,19 @@ public struct Batch
         return count;
     }
 
+    /// <summary>第 pos 步之前、指定物品的產量。</summary>
+    public readonly byte GetProduceBefore(int pos, byte id)
+    {
+        byte count = 0;
+        var end = Math.Min(pos, (int)Seq);
+        for (var i = 0; i < end; i++)
+        {
+            if (Steps[i] == id)
+                count = (byte)(count + (i == 0 ? 1 : 2));
+        }
+        return count;
+    }
+
     /// <summary>設定排序用的值。</summary>
     public void SetCmpValue(bool withCost)
         => CmpValue = withCost ? (ushort)(Value - Cost) : Value;

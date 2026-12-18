@@ -110,13 +110,16 @@ public abstract unsafe class LoopTweak : Tweak
         if (Running)
             bar.Button(Addon, $"停止（已完成 {Done} {Unit}）", () => Finish("已停止"));
         else
-            bar.Button(Addon, StartLabel, Start, tooltip: Description);
+            bar.Button(Addon, StartLabel, OnStartClicked, tooltip: Description);
 
         if (QuickOptions is { } options)
             bar.Options(Addon, Name, options);
     }
 
-    private void Start()
+    /// <summary>按下開始按鈕。預設直接開始；要先給使用者看預覽的子類別覆寫這裡，確認後再呼叫 Start。</summary>
+    protected virtual void OnStartClicked() => Start();
+
+    protected void Start()
     {
         var addon = Addons.Get(Addon);
         if (addon == null) return;

@@ -1,9 +1,11 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Dalamud.Bindings.ImGui;
 using FFXIVClientStructs.FFXIV.Client.Game;
 using FFXIVClientStructs.FFXIV.Component.GUI;
 using AetherKit.Core;
+using AetherKit.Game;
 
 namespace AetherKit.Tweaks;
 
@@ -129,61 +131,43 @@ public sealed unsafe class OutfitCombine : LoopTweak
 
 /// <summary>
 /// 取出套裝部件：投影台裡湊得成套裝（MirageStoreSetItem）的部件取出到背包，好拿去「套裝組合」。
-/// 按下去時先排好要取哪些，再一件一件取（取出一件後那套就不完整了，不能邊取邊重算）。
-/// 投影台裡已經有那套套裝的不動；預設只取湊齊一整套的、有染色的不取。
+/// 湊不湊得齊會把背包、兵裝庫、裝備中、鞍囊、雇員、收藏櫃也算進去；已經在背包或兵裝庫的部件不再取。
+/// 投影台、背包、雇員等處已經有那套套裝的不動。按下去先列出每套取哪些、哪些在別處要自己拿、還缺哪些；
+/// 預設只勾湊齊一整套的、有染色的不取。
 /// </summary>
 public sealed unsafe class OutfitTakeOut : DresserTakeOutTweak
 {
     private sealed record OutfitSet(uint SetId, uint[] Pieces);
 
+    private const string CompleteSection = "湊得齊";
+    private const string IncompleteSection = "湊不齊（還缺部件）";
+
+    /// <summary>組合視窗直接放得進去的地方（Ownership 的標籤）。</summary>
+    private static readonly HashSet<string> UsableLabels = new() { "背包", "兵裝庫" };
+
     private static List<OutfitSet>? sets;
 
-    private List<(uint Id, byte Stain0, byte Stain1)> plan = new();
+    private Ownership? ownership;
 
     public override string Id => "outfit-take-out";
     public override string Name => "取出套裝部件";
-    public override string Description => "投影台加「取出套裝部件」按鈕，湊得成套裝的部件取出到背包，好拿去組合套裝。";
+    public override string Description => "投影台加「取出套裝部件」按鈕，湊得成套裝的部件取出到背包，好拿去組合套裝。背包、兵裝庫、鞍囊、雇員裡的部件也會算進去。";
 
     protected override string StartLabel => "取出套裝部件";
+    protected override string NothingMessage => "投影台裡沒有要取出的套裝部件";
 
-    protected override string? CanStart(AtkUnitBase* addon)
+    protected override List<TakeOutGroup> BuildPreview(MirageManager* mirage, List<string> notes)
     {
-        var mirage = GlamourCommon.PrismBox();
-        if (mirage == null) return "投影台資料還沒讀到，等視窗載入完再按";
+        ownership ??= new Ownership(Plugin);
 
-        plan = BuildPlan(mirage);
-        return plan.Count == 0 ? "沒有湊得成套裝的部件" : base.CanStart(addon);
-    }
-
-    protected override List<int> Targets(MirageManager* mirage)
-    {
-        var result = new List<int>();
-        var used = new HashSet<int>();
-        var ids = mirage->PrismBoxItemIds;
-
-        foreach (var (id, stain0, stain1) in plan)
-        {
-            for (var i = 0; i < ids.Length; i++)
-            {
-                if (ids[i] != id || mirage->PrismBoxStain0Ids[i] != stain0 || mirage->PrismBoxStain1Ids[i] != stain1) continue;
-                if (!used.Add(i)) continue;
-
-                result.Add(i);
-                break;
-            }
-        }
-
-        return result;
-    }
-
-    /// <summary>照設定挑出要取的部件（道具編號含 HQ、兩個染色）。</summary>
-    private List<(uint Id, byte Stain0, byte Stain1)> BuildPlan(MirageManager* mirage)
-    {
-        var result = new List<(uint, byte, byte)>();
+        var complete = new List<TakeOutGroup>();
+        var incomplete = new List<TakeOutGroup>();
         var used = new HashSet<int>();
         var ids = mirage->PrismBoxItemIds;
         var completeOnly = Config.OutfitCompleteOnly;
         var skipDyed = Config.OutfitSkipDyed;
+        var ownedElsewhere = 0;
+        var fromCache = false;
 
         var stored = new HashSet<uint>();
         for (var i = 0; i < ids.Length; i++)
@@ -196,23 +180,90 @@ public sealed unsafe class OutfitTakeOut : DresserTakeOutTweak
             // 投影台裡已經有這套套裝了
             if (stored.Contains(set.SetId)) continue;
 
-            var found = new List<int>();
-            foreach (var piece in set.Pieces)
+            // 投影台裡沒有這套的部件，跟這個功能無關
+            if (!set.Pieces.Any(stored.Contains)) continue;
+
+            // 套裝本體在背包、雇員等處
+            if (ownership.Find(set.SetId, includeDresser: false).Count > 0)
             {
-                var index = FindPiece(mirage, piece, skipDyed, used);
-                if (index >= 0) found.Add(index);
+                ownedElsewhere++;
+                continue;
             }
 
-            if (found.Count == 0 || (completeOnly && found.Count < set.Pieces.Length)) continue;
+            var group = new TakeOutGroup(CompleteSection, GlamourCommon.ItemName(set.SetId));
+            var picked = new List<int>();
+            var missing = 0;
 
-            foreach (var index in found)
+            foreach (var piece in set.Pieces)
             {
+                var name = GlamourCommon.ItemName(piece);
+                var elsewhere = ownership.Find(piece, includeDresser: false);
+
+                if (elsewhere.Any(e => UsableLabels.Contains(e.Label)))
+                {
+                    group.Lines.Add($"已在身上：{name}");
+                    continue;
+                }
+
+                var index = FindPiece(mirage, piece, skipDyed, used);
+                if (index >= 0)
+                {
+                    picked.Add(index);
+                    var item = DresserItem.At(mirage, index);
+                    group.Items.Add(item);
+                    group.Lines.Add($"取出：{item.Label}");
+                    continue;
+                }
+
+                if (elsewhere.Count > 0)
+                {
+                    fromCache |= elsewhere.Any(e => e.Seen != null);
+                    group.Lines.Add($"要自己拿：{name}，在 {string.Join("、", elsewhere.Select(Location))}");
+                    continue;
+                }
+
+                missing++;
+                group.Lines.Add(stored.Contains(piece) ? $"缺：{name}（{(skipDyed ? "投影台裡的有染色，不取" : "投影台裡的已算在別套")}）" : $"缺：{name}");
+            }
+
+            // 投影台裡沒有要取的（都在身上或別處，或只剩有染色的）
+            if (picked.Count == 0) continue;
+
+            foreach (var index in picked)
                 used.Add(index);
-                result.Add((ids[index], mirage->PrismBoxStain0Ids[index], mirage->PrismBoxStain1Ids[index]));
+
+            if (missing == 0)
+            {
+                complete.Add(group);
+            }
+            else
+            {
+                var partial = new TakeOutGroup(IncompleteSection, group.Title, selected: !completeOnly);
+                partial.Lines.AddRange(group.Lines);
+                partial.Items.AddRange(group.Items);
+                incomplete.Add(partial);
             }
         }
 
-        return result;
+        if (ownedElsewhere > 0)
+            notes.Add($"有 {ownedElsewhere} 套已經組好放在背包、雇員等處，略過。");
+        if (fromCache)
+            notes.Add("雇員、鞍囊的資料是上次打開它們時記下的，之後動過的話可能不準。");
+
+        return complete.Concat(incomplete).ToList();
+    }
+
+    /// <summary>「雇員A（3 天前的資料）」：地方和資料多久前的（即時的不寫）。</summary>
+    private static string Location(OwnershipEntry entry)
+    {
+        var text = entry.Label;
+        if (entry.Seen is { } seen)
+        {
+            var days = (int)(DateTime.UtcNow - seen).TotalDays;
+            text += days <= 0 ? "（今天的資料）" : $"（{days} 天前的資料）";
+        }
+
+        return text;
     }
 
     private static int FindPiece(MirageManager* mirage, uint piece, bool skipDyed, HashSet<int> used)

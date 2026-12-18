@@ -195,15 +195,16 @@ public static class IslandRoute
         var id = map.Id.ExtractText();
         var texture = Services.Textures.GetFromGame($"ui/map/{id}/{id.Replace("/", string.Empty)}_m.tex").GetWrapOrEmpty();
 
-        // 地圖放在自己的小視窗裡（內容比視窗高 1 點），滾輪才會被地圖吃掉、不會捲動整個設定頁
-        ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, Vector2.Zero);
-        ImGui.BeginChild("##island-map", new Vector2(size), false, ImGuiWindowFlags.NoScrollbar);
-
+        // 地圖用一個隱形按鈕接住滑鼠：按住拖曳時是這個按鈕在動，管理視窗不會跟著被拖走；
+        // 滑鼠在上面時宣告要用滾輪，滾輪就只拿來縮放、不會捲動整個頁面
         var origin = ImGui.GetCursorScreenPos();
+        ImGui.InvisibleButton("##island-map", new Vector2(size), ImGuiButtonFlags.MouseButtonLeft);
+        ImGuiP.SetItemUsingMouseWheel();
+        var hovered = ImGui.IsItemHovered();
+        var dragging = ImGui.IsItemActive() && ImGui.IsMouseDragging(ImGuiMouseButton.Left, 0f);
+
         var half = 0.5f / zoom;
         var uv0 = center - new Vector2(half);
-        ImGui.Image(texture.Handle, new Vector2(size), uv0, center + new Vector2(half));
-        var hovered = ImGui.IsItemHovered();
 
         // 滾輪：以游標為中心縮放；拖曳：移動
         if (hovered)
@@ -215,18 +216,17 @@ public static class IslandRoute
                 var newZoom = Math.Clamp(zoom * MathF.Pow(1.25f, wheel), 1f, 8f);
                 SetZoom(newZoom, mouseUv - ((ImGui.GetMousePos() - origin) / size - new Vector2(0.5f)) / newZoom);
             }
-
-            if (ImGui.IsMouseDragging(ImGuiMouseButton.Left))
-            {
-                SetZoom(zoom, center - ImGui.GetIO().MouseDelta / size / zoom);
-            }
         }
+
+        if (dragging)
+            SetZoom(zoom, center - ImGui.GetIO().MouseDelta / size / zoom);
 
         half = 0.5f / zoom;
         uv0 = center - new Vector2(half);
 
         var draw = ImGui.GetWindowDrawList();
         draw.PushClipRect(origin, origin + new Vector2(size), true);
+        draw.AddImage(texture.Handle, origin, origin + new Vector2(size), uv0, center + new Vector2(half));
 
         var scale = map.SizeFactor / 100f;
         Vector2 ToScreen(Vector3 p) => origin + (new Vector2(
@@ -253,11 +253,6 @@ public static class IslandRoute
             draw.AddCircle(ToScreen(player.Position), 6f, 0xFF40FF40, 0, 2f);
 
         draw.PopClipRect();
-
-        ImGui.Dummy(new Vector2(1));
-        ImGui.SetScrollY(0);
-        ImGui.EndChild();
-        ImGui.PopStyleVar();
 
         // 滑鼠移到點上顯示是哪一種
         if (!hovered) return;
